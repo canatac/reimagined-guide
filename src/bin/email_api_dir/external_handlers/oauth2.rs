@@ -52,6 +52,13 @@ pub struct OAuth2ProviderOption {
     pub scopes: Vec<String>,
 }
 
+/// Response for the provider catalogue endpoint.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCatalogueResponse {
+    pub providers: Vec<OAuth2ProviderOption>,
+}
+
 /// Provider keys accepted by the picker and the start route.
 /// `other` covers any provider not shipped as a built-in.
 pub const OAUTH2_PROVIDER_KEYS: [&str; 4] = ["gmail", "outlook", "yahoo", "other"];
@@ -186,9 +193,9 @@ pub async fn api_oauth2_callback(
 pub async fn api_oauth2_providers_list(
     _req: actix_web::HttpRequest,
 ) -> impl Responder {
-    HttpResponse::Ok().json(serde_json::json!({
-        "providers": oauth2_provider_catalogue()
-    }))
+    HttpResponse::Ok().json(ProviderCatalogueResponse {
+        providers: oauth2_provider_catalogue()
+    })
 }
 
 /// API handler: GET /api/external-accounts/oauth2/start?provider=gmail
@@ -495,5 +502,18 @@ mod tests {
         assert_eq!(normalize_oauth2_provider_key("office365").as_deref(), Some("outlook"));
         assert_eq!(normalize_oauth2_provider_key("autre").as_deref(), Some("other"));
         assert_eq!(normalize_oauth2_provider_key("proton"), None);
+    }
+
+    #[test]
+    fn provider_catalogue_response_serializes_correctly() {
+        let response = ProviderCatalogueResponse {
+            providers: oauth2_provider_catalogue()
+        };
+        let json = serde_json::to_string(&response).unwrap();
+        assert!(json.contains("providers"));
+        assert!(json.contains("gmail"));
+        assert!(json.contains("outlook"));
+        assert!(json.contains("yahoo"));
+        assert!(json.contains("other"));
     }
 }
