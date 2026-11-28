@@ -1,2 +1,2 @@
-file,scenario,status
-issue-861-post-deploy-check-external-accounts,@AC1,pending
+feature,scenario,status
+issue-866-post-deploy-check-provider-catalogue,@AC1,pending
