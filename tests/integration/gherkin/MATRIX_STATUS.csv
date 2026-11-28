@@ -1,2 +1,6 @@
 feature,scenario,status
 issue-866-post-deploy-check-provider-catalogue,@AC1,pending
+issue-867-dkim-empty-subject-handling,@AC1,pending
+issue-867-dkim-empty-subject-handling,@AC2,pending
+issue-867-dkim-empty-subject-handling,@AC3,pending
+issue-867-dkim-empty-subject-handling,@AC4,pending

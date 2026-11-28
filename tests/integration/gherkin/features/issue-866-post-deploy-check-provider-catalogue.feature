@@ -1,10 +1,10 @@
 Feature: Post-deploy check provider catalogue
   As a system administrator
-  I want the provider catalogue endpoint to return a successful response
-  So that the post-deploy check passes on production
+  I want to verify the provider catalogue endpoint is operational
+  So that external account integration works correctly
 
   @AC1
-  Scenario: Post-deploy check "provider catalogue" passes on production
+  Scenario: Provider catalogue endpoint returns 200
     Given the production environment is deployed
-    When a GET request is made to "/api/external-accounts/oauth2/providers"
+    When I send a GET request to '/api/external-accounts/oauth2/providers'
     Then the response status code should be 200
