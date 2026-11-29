@@ -181,10 +181,11 @@ services:
     restart: always
     ports:
       - "3001:3000"
-    # Map email-api to host gateway so Next.js can reach the backend
-    # even if the mailnet bridge DNS is unavailable (fixes issue #866).
-    extra_hosts:
-      - "email-api:host-gateway"
+    # No extra_hosts "email-api:host-gateway" (#907, misfits-web#1360):
+    # email-api publishes its port on 127.0.0.1 of the host only, so the
+    # gateway never answers on 8000 (502 on the external accounts, 500 on the
+    # rewrites of /api/*). On mailnet, Docker resolves email-api itself;
+    # scripts/compose_network_check.py keeps it so.
     # NOTE: Next rewrites bake BACKEND_URL at *image build* time.
     # Runtime BACKEND_URL alone is not enough for old images that baked
     # imap-server:8080. Deploy workflow sed-patches the bake after start
