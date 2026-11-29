@@ -13,6 +13,7 @@ pub mod oauth_token_crypto;
 pub mod remediation;
 pub mod rules;
 pub mod e2e;
+pub mod github_link;
 
 // Public re-exports for backwards compatibility.
 pub use alert::{

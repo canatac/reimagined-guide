@@ -36,6 +36,10 @@ pub(crate) fn register_auth_routes(cfg: &mut web::ServiceConfig) {
             "/api/auth/oauth/{provider}/callback",
             web::get().to(auth_oauth_callback),
         )
+        // The explicit link of a GitHub account to a mailbox (#909).
+        .route("/api/auth/oauth/github/link", web::post().to(api_github_link_start))
+        .route("/api/auth/oauth/github/link", web::get().to(api_github_link_status))
+        .route("/api/auth/oauth/github/link", web::delete().to(api_github_link_delete))
         // Post-quantum email signing (issue #620)
         .route(
             "/api/crypto/sign-pq",
