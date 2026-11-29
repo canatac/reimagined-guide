@@ -29,11 +29,11 @@ pub(crate) const STATE_TTL_SECS: i64 = 600;
 /// Le domaine des adresses des comptes GitHub.
 pub(crate) const ACCOUNT_DOMAIN: &str = "github.oauth.misfits.ai";
 
-fn callback_base() -> String {
+pub(crate) fn callback_base() -> String {
     env::var("OAUTH_CALLBACK_BASE_URL").unwrap_or_else(|_| "https://mail.misfits.ai".to_string())
 }
 
-fn frontend_base() -> String {
+pub(crate) fn frontend_base() -> String {
     env::var("FRONTEND_BASE_URL").unwrap_or_else(|_| "https://mail.misfits.ai".to_string())
 }
 
@@ -118,7 +118,9 @@ pub(crate) fn web_session_url(frontend_base: &str, response: &AuthResponse) -> S
 /// L'URL du site qui reçoit un échec : `access_denied` quand l'utilisateur a
 /// refusé, sinon `oauth_failed`.
 pub(crate) fn web_error_url(frontend_base: &str, error: &str) -> String {
-    let code = if error == "access_denied" { "access_denied" } else { "oauth_failed" };
+    // The codes the site shows (#909): a GitHub account linked to no mailbox,
+    // or already linked to another one; any other is "oauth_failed".
+    let code = simple_smtp_server::security::github_link::site_error_code(error);
     format!("{}/api/auth/callback?error={}&provider=github", frontend_base.trim_end_matches('/'), code)
 }
 
@@ -229,12 +231,38 @@ pub(crate) async fn auth_oauth_callback(
         },
         Err(e) => return failed(&e),
     };
-    let email = account_email(&user);
-    // The account exists after its first sign-in; an error here is that one.
-    // Neither the address nor the error, which may hold it, is logged.
-    if logic.create_user(&email, &Uuid::new_v4().to_string(), "inbox").await.is_err() {
-        eprintln!("OAuth callback: account not created (it may exist already)");
+    let _ = &logic;
+    // A link started from a session (#909): the GitHub account is linked to
+    // the mailbox of that session, then back to the security settings.
+    let state = query.state.as_deref().unwrap_or_default();
+    match super::github_link::take_link_state(mongo.get_ref().as_ref(), state).await {
+        Ok(Some(pending)) => {
+            if !super::github_link::state_valid(&pending, chrono::Utc::now()) {
+                return failed("link state expired");
+            }
+            let outcome = match super::github_link::store_link(mongo.get_ref().as_ref(), user.id, &pending.email).await {
+                Ok(()) => "linked",
+                Err(code) => code,
+            };
+            return redirect_to(super::github_link::web_link_url(&frontend_base(), outcome));
+        }
+        Ok(None) => {}
+        Err(e) => return failed(&e),
     }
+    // A sign-in (#909, decision of the operator of 29/11/2026): the mailbox
+    // linked to this GitHub id, never an account created for it; neither the
+    // address nor the id is logged.
+    let linked = match super::github_link::linked_email(mongo.get_ref().as_ref(), user.id).await {
+        Ok(linked) => linked,
+        Err(e) => return failed(&e),
+    };
+    let email = match super::github_link::login_email(linked.as_deref()) {
+        Ok(email) => email,
+        Err(code) => {
+            eprintln!("OAuth callback: GitHub account linked to no mailbox");
+            return redirect_to(web_error_url(&frontend_base(), code));
+        }
+    };
     let session = match open_session(mongo.get_ref().as_ref(), &email, &user.name).await {
         Ok(session) => session,
         Err(_) => return failed("the session could not be stored"),
