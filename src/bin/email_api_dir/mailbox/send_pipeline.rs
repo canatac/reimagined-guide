@@ -239,7 +239,17 @@ pub(crate) async fn apply_dkim_signature(
             // Issue #691: distinguish unreachable (retryable) from signing failure (non-retryable).
             // TimedOut = network/timeout from our retry loop → 503 + Retry-After.
             // Other = 4xx from DKIM service or JSON parse error → 500 (client must fix input).
-            if e.kind() == std::io::ErrorKind::TimedOut {
+            // #857: no answer within the timeout, the message may have been
+            // sent: never "retryable", no Retry-After, so that nothing sends it
+            // a second time.
+            if crate::dkim_service::is_dkim_timeout(&e) {
+                Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({
+                    "sent": false,
+                    "retryable": false,
+                    "outcome": "unknown",
+                    "message": format!("{}; check the Sent folder before sending it again", e),
+                })))
+            } else if e.kind() == std::io::ErrorKind::TimedOut {
                 Err(HttpResponse::ServiceUnavailable()
                     .insert_header(("Retry-After", "5"))
                     .json(serde_json::json!({

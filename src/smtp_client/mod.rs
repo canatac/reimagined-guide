@@ -44,6 +44,9 @@ use std::convert::TryFrom;
 use std::env;
 use webpki_roots::TLS_SERVER_ROOTS;
 pub(crate) const SMTP_PORTS: [u16; 3] = [25, 587, 465];
+/// The ports of a delivery to an MX (#857): 25 only. 587 and 465 are the ports
+/// of submission, never of an MX; probing them spent 6 s of each delivery.
+pub const MX_PORTS: [u16; 1] = [25];
 pub(crate) const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy)]
