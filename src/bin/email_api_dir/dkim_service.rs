@@ -64,6 +64,7 @@ use simple_smtp_server::dkim_call::{
     dkim_timeout, failure_of_status, timeout_message, with_retries, DkimFailure, DKIM_MAX_TRIES,
     DKIM_RETRY_BASE_MS, DKIM_TIMEOUT_ENV,
 };
+use simple_smtp_server::dkim_payload::{dkim_body, dkim_subject};
 
 #[async_trait::async_trait]
 impl DkimService for RealDkimService {
@@ -82,9 +83,10 @@ impl DkimService for RealDkimService {
         let payload = serde_json::json!({
             "from": email.from,
             "to": email.to,
-            "subject": email.subject,
-            "text": email.body,
-            "html": email.body,
+            // Never empty: the service refuses them (#867).
+            "subject": dkim_subject(&email.subject),
+            "text": dkim_body(&email.body),
+            "html": dkim_body(&email.body),
             "algorithm": email.algorithm,
             "attachments": email.attachments.iter().map(|att| serde_json::json!({
                 "filename": att.filename,
