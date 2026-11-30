@@ -5,13 +5,20 @@ pub trait DkimService: Send + Sync {
     async fn sign_email(&self, email: &EmailRequest) -> Result<serde_json::Value, std::io::Error>;
 }
 
-/// Error classification for DKIM service failures (issue #691).
-/// Distinguishes retryable (network/timeout) from non-retryable (bad input, signing error).
+/// Error classification for DKIM service failures (issue #691, #857).
+/// Only a call that never reached the service is tried again: the service
+/// signs then sends, so a late answer or an error of its own may follow a
+/// send (simple_smtp_server::dkim_call).
 #[derive(Debug)]
 pub enum DkimError {
-    /// Network/timeout — caller MAY retry
+    /// The connection refused or not made, after its tries: nothing was sent.
     Unreachable(String),
-    /// HTTP 4xx/5xx from DKIM service — caller should NOT retry without changes
+    /// No answer within the timeout: the message may have been sent; never
+    /// tried again (#857).
+    Timeout(String),
+    /// HTTP 5xx or 429 from the DKIM service: not tried again (#857).
+    ServiceFailed(String),
+    /// HTTP 4xx from DKIM service — caller should NOT retry without changes
     SigningFailed(String),
     /// Configuration error (env var missing)
     ConfigError(String),
@@ -21,6 +28,8 @@ impl std::fmt::Display for DkimError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DkimError::Unreachable(msg) => write!(f, "DKIM service unreachable: {}", msg),
+            DkimError::Timeout(msg) => write!(f, "{}", msg),
+            DkimError::ServiceFailed(msg) => write!(f, "DKIM service failed: {}", msg),
             DkimError::SigningFailed(msg) => write!(f, "DKIM signing failed: {}", msg),
             DkimError::ConfigError(msg) => write!(f, "DKIM config error: {}", msg),
         }
@@ -31,22 +40,30 @@ impl std::error::Error for DkimError {}
 
 impl From<DkimError> for std::io::Error {
     fn from(e: DkimError) -> Self {
-        match &e {
-            DkimError::Unreachable(_) => std::io::Error::new(std::io::ErrorKind::TimedOut, e.to_string()),
-            DkimError::SigningFailed(_) => std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
-            DkimError::ConfigError(_) => std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()),
-        }
+        // The DkimError kept inside, for the caller to tell a timeout (#857).
+        let kind = match &e {
+            DkimError::Unreachable(_) | DkimError::Timeout(_) | DkimError::ServiceFailed(_) => {
+                std::io::ErrorKind::TimedOut
+            }
+            DkimError::SigningFailed(_) => std::io::ErrorKind::Other,
+            DkimError::ConfigError(_) => std::io::ErrorKind::NotFound,
+        };
+        std::io::Error::new(kind, e)
     }
+}
+
+/// Did the call end without answer within its timeout (#857)? The message
+/// may have been sent: the caller never asks for a new try.
+pub fn is_dkim_timeout(e: &std::io::Error) -> bool {
+    matches!(e.get_ref().and_then(|inner| inner.downcast_ref::<DkimError>()), Some(DkimError::Timeout(_)))
 }
 
 pub struct RealDkimService;
 
-/// Maximum number of retry attempts for transient failures (issue #691).
-const DKIM_MAX_RETRIES: u32 = 3;
-/// Per-request timeout in seconds for the DKIM HTTP call.
-const DKIM_TIMEOUT_SECS: u64 = 5;
-/// Base backoff between retries in milliseconds.
-const DKIM_RETRY_BASE_MS: u64 = 200;
+use simple_smtp_server::dkim_call::{
+    dkim_timeout, failure_of_status, timeout_message, with_retries, DkimFailure, DKIM_MAX_TRIES,
+    DKIM_RETRY_BASE_MS, DKIM_TIMEOUT_ENV,
+};
 
 #[async_trait::async_trait]
 impl DkimService for RealDkimService {
@@ -54,9 +71,11 @@ impl DkimService for RealDkimService {
         let dkim_service_url = env::var("DKIM_SERVICE_URL").map_err(|_| {
             std::io::Error::from(DkimError::ConfigError("DKIM_SERVICE_URL not set".to_string()))
         })?;
+        // Configurable, consistent with the budget of a delivery (#857).
+        let timeout = dkim_timeout(env::var(DKIM_TIMEOUT_ENV).ok().as_deref());
 
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(DKIM_TIMEOUT_SECS))
+            .timeout(timeout)
             .build()
             .map_err(|e| DkimError::ConfigError(format!("Failed to build HTTP client: {}", e)))?;
 
@@ -74,54 +93,55 @@ impl DkimService for RealDkimService {
             })).collect::<Vec<_>>()
         });
 
-        let mut last_error = None;
-
-        for attempt in 0..DKIM_MAX_RETRIES {
-            if attempt > 0 {
-                let backoff = DKIM_RETRY_BASE_MS * 2u64.pow(attempt - 1);
-                tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
+        let outcome = with_retries(DKIM_MAX_TRIES, DKIM_RETRY_BASE_MS, |attempt| {
+            let request = client.post(&dkim_service_url).json(&payload);
+            async move {
+                let tries = format!("attempt {}/{}", attempt + 1, DKIM_MAX_TRIES);
+                match request.send().await {
+                    Ok(response) => {
+                        let status = response.status();
+                        let body = match response.text().await {
+                            Ok(body) => body,
+                            Err(e) if e.is_timeout() => {
+                                return Err((DkimFailure::Timeout, timeout_message(timeout.as_secs())))
+                            }
+                            Err(e) => {
+                                return Err((DkimFailure::Other, format!("Failed to read response body: {}", e)))
+                            }
+                        };
+                        if status.is_success() {
+                            return Ok(body);
+                        }
+                        let limit = if status.is_client_error() && status.as_u16() != 429 { 1200 } else { 500 };
+                        let snippet = if body.len() > limit { &body[..limit] } else { &body };
+                        Err((
+                            failure_of_status(status.as_u16()),
+                            format!("DKIM service HTTP {} ({}): {}", status.as_u16(), tries, snippet),
+                        ))
+                    }
+                    Err(e) if e.is_timeout() => Err((DkimFailure::Timeout, timeout_message(timeout.as_secs()))),
+                    Err(e) if e.is_connect() => {
+                        Err((DkimFailure::Refused, format!("connection error ({}): {}", tries, e)))
+                    }
+                    Err(e) => Err((DkimFailure::Other, format!("Request failed: {}", e))),
+                }
             }
+        })
+        .await;
 
-            match client.post(&dkim_service_url).json(&payload).send().await {
-                Ok(response) => {
-                    let status = response.status();
-                    let body = response
-                        .text()
-                        .await
-                        .map_err(|e| DkimError::Unreachable(format!("Failed to read response body: {}", e)))?;
-
-                    if status.is_success() {
-                        return serde_json::from_str::<serde_json::Value>(&body)
-                            .map_err(|e| DkimError::SigningFailed(format!("Invalid JSON response: {}", e)).into());
-                    } else if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                        // 5xx or 429 — retryable
-                        let snippet = if body.len() > 500 { &body[..500] } else { &body };
-                        last_error = Some(DkimError::Unreachable(
-                            format!("DKIM service HTTP {} (attempt {}/{}): {}", status.as_u16(), attempt + 1, DKIM_MAX_RETRIES, snippet)
-                        ));
-                        continue;
-                    } else {
-                        // 4xx (except 429) — not retryable
-                        let snippet = if body.len() > 1200 { &body[..1200] } else { &body };
-                        return Err(DkimError::SigningFailed(
-                            format!("DKIM service HTTP {}: {}", status.as_u16(), snippet)
-                        ).into());
-                    }
-                }
-                Err(e) => {
-                    if e.is_timeout() || e.is_connect() {
-                        last_error = Some(DkimError::Unreachable(
-                            format!("Timeout/connection error (attempt {}/{}): {}", attempt + 1, DKIM_MAX_RETRIES, e)
-                        ));
-                        continue;
-                    } else {
-                        return Err(DkimError::Unreachable(format!("Request failed: {}", e)).into());
-                    }
-                }
+        match outcome {
+            Ok(body) => serde_json::from_str::<serde_json::Value>(&body)
+                .map_err(|e| DkimError::SigningFailed(format!("Invalid JSON response: {}", e)).into()),
+            Err((failure, message)) => {
+                let error = match failure {
+                    DkimFailure::Timeout => DkimError::Timeout(message),
+                    DkimFailure::Refused | DkimFailure::Other => DkimError::Unreachable(message),
+                    DkimFailure::Busy | DkimFailure::ServerError(_) => DkimError::ServiceFailed(message),
+                    DkimFailure::Rejected(_) => DkimError::SigningFailed(message),
+                };
+                Err(error.into())
             }
         }
-
-        Err(last_error.unwrap_or_else(|| DkimError::Unreachable("All retries exhausted".to_string())).into())
     }
 }
 
@@ -595,8 +615,7 @@ mod tests {
 
     #[test]
     fn dkim_retry_constants_sane() {
-        assert!(DKIM_MAX_RETRIES >= 1 && DKIM_MAX_RETRIES <= 5);
-        assert!(DKIM_TIMEOUT_SECS >= 1 && DKIM_TIMEOUT_SECS <= 30);
+        assert!(DKIM_MAX_TRIES >= 1 && DKIM_MAX_TRIES <= 5);
         assert!(DKIM_RETRY_BASE_MS >= 100 && DKIM_RETRY_BASE_MS <= 1000);
     }
 

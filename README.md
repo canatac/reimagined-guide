@@ -125,6 +125,9 @@ USE_MONGODB=true  # Set to "false" for local file storage
 
 # DKIM (optional)
 DKIM_SERVICE_URL=http://your-dkim-service:3000/sign
+# Timeout of a call to the DKIM service, which signs then sends (#857): 90 s by
+# default (the budget of a delivery), 5 to 300; a timeout is never tried again.
+DKIM_TIMEOUT_SECS=90
 
 # Hermes gateway (server-to-server)
 # Keep HERMES_BASE_URL on private VPC address only (no public 8642)

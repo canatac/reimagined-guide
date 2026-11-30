@@ -7,7 +7,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use super::{smtp_timeout_budget, SMTP_PORTS};
+use super::{smtp_timeout_budget, MX_PORTS};
 
 pub(crate) async fn test_smtp_port(host: &str, port: u16) -> bool {
     let budget = smtp_timeout_budget();
@@ -21,8 +21,9 @@ pub(crate) async fn test_smtp_port(host: &str, port: u16) -> bool {
     )
 }
 
+/// The port of the MX HOST to deliver to (#857): port 25 only.
 pub(crate) async fn find_smtp_port(host: &str) -> Option<u16> {
-    for &port in &SMTP_PORTS {
+    for &port in &MX_PORTS {
         if test_smtp_port(host, port).await {
             return Some(port);
         }
