@@ -2,6 +2,7 @@ pub mod dkim_call;
 pub mod i18n;
 pub mod logic;
 pub use logic::LogicTrait;
+pub mod dkim_payload;
 pub mod entities;
 pub mod external_imap;
 pub mod imap_server;
