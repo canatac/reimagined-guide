@@ -125,9 +125,11 @@ pub(crate) async fn dispatch_and_finalize(
                 monitoring::emit(ev);
             }
 
-            // Sent copy persistence is handled by authenticated SMTP submission path
-            // in smtp_server to avoid duplicate entries between API and SMTP layers.
-            let sent_copy_persisted = true;
+            // #923: the SMTP server skips the submissions of email-api, so
+            // email-api keeps the Sent copy itself, and says whether it could.
+            let sent_copy =
+                simple_smtp_server::sent_copy::keep_sent_copy(logic.as_ref(), &v.user_id, email).await;
+            let sent_copy_persisted = sent_copy.persisted;
             emit_event(
                 bus,
                 mongo,
@@ -151,11 +153,7 @@ pub(crate) async fn dispatch_and_finalize(
                 "messageId": message_id,
                 "deliveryState": delivery_state,
                 "storedInSent": sent_copy_persisted,
-                "warning": if sent_copy_persisted {
-                    serde_json::Value::Null
-                } else {
-                    serde_json::Value::String("Message sent but failed to persist Sent mailbox copy".to_string())
-                }
+                "warning": sent_copy.warning,
             }))
         }
         Err(e) => {
