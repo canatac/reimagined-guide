@@ -100,14 +100,14 @@ mod tests {
         }
     }
 
-    /// Test-only credential values built at runtime (the CodeQL rule on
-    /// hard-coded credentials, as the other tests of this binary).
+    /// Test-only credentials drawn at random: no value written in the code
+    /// (the CodeQL rule on hard-coded credentials).
     fn secret() -> String {
-        ['s', '3', 'c', 'r', 'e', 't'].iter().collect()
+        uuid::Uuid::new_v4().to_string()
     }
 
     fn wrong() -> String {
-        ['n', 'o', 'p', 'e'].iter().collect()
+        uuid::Uuid::new_v4().to_string()
     }
 
     fn b64(text: &str) -> String {
