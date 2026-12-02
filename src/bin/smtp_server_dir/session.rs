@@ -25,7 +25,7 @@ use std::env;
 use super::{
     CustomEmail, StreamType, MailServer,
     apply_parsed_header, extract_email_content, extract_session_id_from_response,
-    process_command, write_response,
+    process_command, write_response, loggable_command,
     recipient_helpers::{is_local_recipient, recipient_local_part},
     session_helpers::{
         absorb_data_line, resolve_route, store_and_forward_mongo, use_mongodb_env,
@@ -58,7 +58,7 @@ pub(crate) async fn handle_tls_client(
             }
             Ok(_) => {
                 let line = String::from_utf8_lossy(&buffer).to_string();
-                println!("Received: {}", line.trim());
+                println!("Received: {}", loggable_command(&line));
 
                 if line.trim().eq_ignore_ascii_case("STARTTLS") {
                     write_response(
@@ -134,7 +134,7 @@ pub(crate) async fn handle_plain_client(
                 break;
             }
             Ok(_n) => {
-                println!("Calling process_command with: {}", buffer.trim());
+                println!("Calling process_command with: {}", loggable_command(&buffer));
                 if buffer.trim().eq_ignore_ascii_case("STARTTLS") {
                     write_response(&mut stream, "220 Ready to start TLS\r\n").await?;
                     match stream {
