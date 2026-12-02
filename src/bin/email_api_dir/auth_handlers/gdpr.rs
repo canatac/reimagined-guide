@@ -51,6 +51,19 @@ pub(crate) async fn api_gdpr_delete_account(
     let db = mongo.database(&db_name);
     let mut deleted: Vec<(&str, u64)> = Vec::with_capacity(GDPR_PURGED_COLLECTIONS.len());
 
+    // #930: the bodies of the user's emails moved to GridFS are erased too.
+    let bodies = simple_smtp_server::logic::mongo_adapter::MongoDatabaseAdapter::new(mongo.get_ref().clone());
+    let body_refs = match bodies.body_refs(doc! { "user_id": &user_id }).await {
+        Ok(refs) => refs,
+        Err(e) => {
+            return HttpResponse::InternalServerError().json(serde_json::json!({
+                "code": "GDPR_DELETE_FAILED",
+                "collection": "email_bodies",
+                "message": format!("Failed to list the email bodies: {e}")
+            }));
+        }
+    };
+
     for coll_name in GDPR_PURGED_COLLECTIONS {
         let coll = db.collection::<mongodb::bson::Document>(coll_name);
         let filter = doc! { "user_id": &user_id };
@@ -64,6 +77,14 @@ pub(crate) async fn api_gdpr_delete_account(
                 }));
             }
         }
+    }
+
+    if let Err(e) = bodies.delete_unreferenced_bodies(body_refs).await {
+        return HttpResponse::InternalServerError().json(serde_json::json!({
+            "code": "GDPR_DELETE_FAILED",
+            "collection": "email_bodies",
+            "message": format!("Failed to purge the email bodies: {e}")
+        }));
     }
 
     let users_coll = db.collection::<mongodb::bson::Document>(&users_coll_name);

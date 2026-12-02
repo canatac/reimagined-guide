@@ -25,10 +25,11 @@ impl MongoDatabaseAdapter {
             .client
             .database(&db_name)
             .collection::<bson::Document>("emails");
-        Ok(emails
-            .find_one(doc! { "id": email_id })
-            .await?
-            .and_then(deserialize_email_document))
+        // #930: the body moved to GridFS is put back.
+        match emails.find_one(doc! { "id": email_id }).await? {
+            Some(document) => Ok(deserialize_email_document(self.load_body(document).await?)),
+            None => Ok(None),
+        }
     }
 
     pub async fn update_email_flag_impl(&self, email_id: &str, flag: &str) -> Result<()> {
@@ -51,7 +52,10 @@ impl MongoDatabaseAdapter {
             .client
             .database(&db_name)
             .collection::<Email>("emails");
+        let refs = self.body_refs(doc! { "id": email_id }).await?;
         collection.delete_one(doc! { "id": email_id }).await?;
+        // #930: the body moved to GridFS goes with its last document.
+        self.delete_unreferenced_bodies(refs).await?;
         Ok(())
     }
 
@@ -99,6 +103,8 @@ impl MongoDatabaseAdapter {
             "internal_date",
             bson::DateTime::from_millis(email.internal_date.timestamp_millis()),
         );
+        // #930: a body too big for one document goes to GridFS.
+        let document = self.store_body_if_large(document, &email.id, &email.body).await?;
         collection.insert_one(document).await?;
         Ok(())
     }
@@ -138,10 +144,11 @@ impl MongoDatabaseAdapter {
             .database(&db_name)
             .collection::<bson::Document>("emails");
         let filter = doc! { "user_id": username, "id": email_id };
-        Ok(collection
-            .find_one(filter)
-            .await?
-            .and_then(deserialize_email_document))
+        // #930: the body moved to GridFS is put back.
+        match collection.find_one(filter).await? {
+            Some(document) => Ok(deserialize_email_document(self.load_body(document).await?)),
+            None => Ok(None),
+        }
     }
 
     pub async fn set_email_read_impl(
@@ -210,21 +217,22 @@ impl MongoDatabaseAdapter {
             .database(&db_name)
             .collection::<mongodb::bson::Document>("emails");
         let now = bson::DateTime::from_millis(chrono::Utc::now().timestamp_millis());
-        collection
-            .insert_one(doc! {
-                "id": &email.id,
-                "user_id": username,
-                "mailbox": "inbox",
-                "from": &email.from,
-                "to": &email.to,
-                "subject": &email.subject,
-                "body": &email.body,
-                "flags": bson::Array::new(),
-                "internal_date": now,
-                "sequence_number": 1i32,
-                "uid": 1i32,
-            })
-            .await?;
+        let document = doc! {
+            "id": &email.id,
+            "user_id": username,
+            "mailbox": "inbox",
+            "from": &email.from,
+            "to": &email.to,
+            "subject": &email.subject,
+            "body": &email.body,
+            "flags": bson::Array::new(),
+            "internal_date": now,
+            "sequence_number": 1i32,
+            "uid": 1i32,
+        };
+        // #930: a body too big for one document goes to GridFS.
+        let document = self.store_body_if_large(document, &email.id, &email.body).await?;
+        collection.insert_one(document).await?;
         Ok(())
     }
 
