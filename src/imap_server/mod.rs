@@ -4,13 +4,17 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::time::sleep;
 use uuid::Uuid;
 
 mod commands;
+pub mod conn;
+mod connection;
 mod parser;
 mod trace;
+
+pub use conn::{ImapConn, TlsSettings};
+pub use connection::{loggable_imap_command, parse_plain};
 
 fn parse_imap_command_line(command: &str) -> Vec<String> {
     let mut parts = Vec::new();
@@ -94,6 +98,8 @@ pub struct ImapServer {
     expecting_message: bool, // Flag to indicate if we are expecting a message
     message_size: usize,     // Store the expected message size
     mailbox: String,         // Store the mailbox name
+    tls: TlsSettings,        // #927: the acceptor and whether LOGIN needs TLS
+    tls_active: bool,        // #927: this connection is encrypted
 }
 
 impl ImapServer {
@@ -105,56 +111,8 @@ impl ImapServer {
             expecting_message: false,
             message_size: 0,
             mailbox: String::new(),
-        }
-    }
-
-    pub async fn run(&mut self, addr: &str) -> std::io::Result<()> {
-        let listener = TcpListener::bind(addr).await?;
-        println!("IMAP Server listening on {}", addr);
-
-        loop {
-            let (mut socket, peer_addr) = listener.accept().await?;
-            println!("New IMAP client connected from {}", peer_addr);
-            // Send initial greeting
-            let greeting = "* OK IMAP4rev1 Service Ready\r\n".to_string();
-            if let Err(e) = socket.write_all(greeting.as_bytes()).await {
-                eprintln!("Failed to send greeting; err = {:?}", e);
-                return Ok(());
-            }
-            let _logic = self.logic.clone();
-            let sessions = self.sessions.clone();
-            let mut server_clone = self.clone(); // Clone the server state
-            tokio::spawn(async move {
-                let mut buffer = [0; 1024];
-                let mut session_id = None; // Track session ID for this connection
-                loop {
-                    let n = match socket.read(&mut buffer).await {
-                        Ok(0) => {
-                            println!("Connection closed by client");
-                            return;
-                        }
-                        Ok(n) => {
-                            let command = String::from_utf8_lossy(&buffer[..n]);
-                            println!("Received command: {}", command.trim()); // Log the received command
-                            n
-                        }
-                        Err(e) => {
-                            eprintln!("Failed to read from socket; err = {:?}", e);
-                            return;
-                        }
-                    };
-
-                    println!("expecting_message: {}", server_clone.expecting_message);
-                    let response = server_clone
-                        .process_imap_command(&buffer[..n], &sessions, &mut session_id, &mut socket)
-                        .await;
-                    println!("Response sent");
-                    if let Err(e) = socket.write_all(response.as_bytes()).await {
-                        eprintln!("Failed to write to socket; err = {:?}", e);
-                        return;
-                    }
-                }
-            });
+            tls: TlsSettings::default(),
+            tls_active: false,
         }
     }
 
@@ -163,10 +121,10 @@ impl ImapServer {
         command: &[u8],
         sessions: &Arc<Mutex<HashMap<String, String>>>,
         session_id: &mut Option<String>,
-        socket: &mut tokio::net::TcpStream,
+        socket: &mut ImapConn,
     ) -> String {
         let command_str = String::from_utf8_lossy(command);
-        println!("Processing command: {}", command_str.trim());
+        println!("Processing command: {}", connection::loggable_imap_command(&command_str));
         println!("expecting_message: {}", self.expecting_message);
         println!("message_size: {}", self.message_size);
         println!("mailbox: {}", self.mailbox);
@@ -198,7 +156,7 @@ impl ImapServer {
         tag: &str,
         _sessions: &Arc<Mutex<HashMap<String, String>>>,
         _session_id: &mut Option<String>,
-        socket: &mut tokio::net::TcpStream,
+        socket: &mut ImapConn,
     ) -> String {
         // Send continuation response
         let idling = format!("+ idling\r\n");

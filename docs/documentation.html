@@ -146,6 +146,8 @@ Expéditeur ──SMTP──▶  misfits.ai Mail  ──stockage──▶  Boît
         <p class="text-xs leading-relaxed" style="color:#A1A1AA">
           Tout client compatible IMAP (Thunderbird, mutt, imapclient, etc.) peut se connecter avec les
           identifiants du compte. Les dossiers standards (INBOX, Sent, Drafts, Trash) sont exposés.
+          La connexion est chiffrée : port 993 en SSL/TLS, ou port 143 avec STARTTLS. En clair,
+          LOGIN est refusé. L'envoi passe par le port 587 avec STARTTLS et le même compte.
         </p>
       </article>
       <article class="rounded-xl p-4 border" style="background:#1D1D20;border-color:#242427">
