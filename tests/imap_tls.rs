@@ -2,8 +2,8 @@
 //! clear port, implicit TLS (IMAPS), LOGIN and AUTHENTICATE refused in clear,
 //! AUTHENTICATE PLAIN, and credentials kept out of the logs.
 //!
-//! The user store is a MongoDB that does not answer: once the connection is
-//! encrypted, the credentials reach the store ("Internal error"); in clear
+//! The store is the memory store of the tests (#932): once the connection
+//! is encrypted, the credentials reach it and the login succeeds; in clear
 //! they are refused before it (PRIVACYREQUIRED).
 use std::sync::Arc;
 
@@ -14,7 +14,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use simple_smtp_server::imap_server::{loggable_imap_command, parse_plain, ImapConn, ImapServer, TlsSettings};
-use simple_smtp_server::logic::Logic;
+#[path = "support/memory_store.rs"]
+mod memory_store;
 
 const USER: &str = "alice@example.test";
 
@@ -42,10 +43,7 @@ fn tls_pair() -> (TlsAcceptor, TlsConnector) {
 
 /// A server on a store that never answers (no MongoDB in the tests).
 async fn server(tls: TlsSettings) -> ImapServer {
-    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:9/?serverSelectionTimeoutMS=200")
-        .await
-        .unwrap();
-    ImapServer::new(Arc::new(Logic::new(Arc::new(client)))).with_tls(tls)
+    ImapServer::new(Arc::new(memory_store::MemoryStore::with_user(USER, &memory_store::test_password()))).with_tls(tls)
 }
 
 fn required(acceptor: &TlsAcceptor) -> TlsSettings {
@@ -88,8 +86,8 @@ async fn starttls_on_the_clear_port_before_any_login() {
     greeting(&mut clear).await;
 
     let caps = ask(&mut clear, "a1", "CAPABILITY").await;
-    assert_eq!(caps, "* CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED NAMESPACE IDLE\r\na1 OK CAPABILITY completed\r\n");
-    let login = ask(&mut clear, "a2", &format!("LOGIN {USER} s3cret")).await;
+    assert_eq!(caps, "* CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED IDLE NAMESPACE UNSELECT MOVE SPECIAL-USE ID\r\na1 OK CAPABILITY completed\r\n");
+    let login = ask(&mut clear, "a2", &format!("LOGIN {USER} {}", memory_store::test_password())).await;
     assert!(login.starts_with("a2 NO [PRIVACYREQUIRED]"), "{login}");
     let plain = ask(&mut clear, "a3", "AUTHENTICATE PLAIN").await;
     assert!(plain.starts_with("a3 NO [PRIVACYREQUIRED]"), "{plain}");
@@ -98,10 +96,10 @@ async fn starttls_on_the_clear_port_before_any_login() {
     let tls = connector.connect(ServerName::try_from("localhost").unwrap(), clear.into_inner()).await.unwrap();
     let mut tls = BufReader::new(tls);
     let caps = ask(&mut tls, "a5", "CAPABILITY").await;
-    assert_eq!(caps, "* CAPABILITY IMAP4rev1 AUTH=PLAIN LOGIN NAMESPACE IDLE\r\na5 OK CAPABILITY completed\r\n");
+    assert_eq!(caps, "* CAPABILITY IMAP4rev1 AUTH=PLAIN IDLE NAMESPACE UNSELECT MOVE SPECIAL-USE ID\r\na5 OK CAPABILITY completed\r\n");
     // Encrypted: the credentials reach the store, which does not answer here.
-    let login = ask(&mut tls, "a6", &format!("LOGIN {USER} s3cret")).await;
-    assert_eq!(login, "a6 NO LOGIN failed: Internal error\r\n");
+    let login = ask(&mut tls, "a6", &format!("LOGIN {USER} {}", memory_store::test_password())).await;
+    assert!(login.starts_with("a6 OK [CAPABILITY IMAP4rev1 IDLE"), "{login}");
     assert!(ask(&mut tls, "a7", "STARTTLS").await.starts_with("a7 BAD Already in TLS"));
 }
 
@@ -124,11 +122,11 @@ async fn implicit_tls_and_authenticate_plain_with_a_continuation() {
     let mut line = String::new();
     tls.read_line(&mut line).await.unwrap();
     assert_eq!(line, "+ \r\n");
-    let response = general_purpose::STANDARD.encode(format!("\0{USER}\0s3cret"));
+    let response = general_purpose::STANDARD.encode(format!("\0{USER}\0{}", memory_store::test_password()));
     tls.get_mut().write_all(format!("{response}\r\n").as_bytes()).await.unwrap();
     let mut done = String::new();
     tls.read_line(&mut done).await.unwrap();
-    assert_eq!(done, "b1 NO AUTHENTICATE failed: Internal error\r\n");
+    assert!(done.starts_with("b1 OK [CAPABILITY IMAP4rev1 IDLE"), "{done}");
 
     assert!(ask(&mut tls, "b2", "AUTHENTICATE PLAIN %%%").await.starts_with("b2 BAD Invalid PLAIN response"));
     assert!(ask(&mut tls, "b3", "AUTHENTICATE CRAM-MD5").await.starts_with("b3 NO Unsupported"));
@@ -150,9 +148,9 @@ async fn without_tls_required_the_clear_port_behaves_as_before() {
     greeting(&mut clear).await;
     assert_eq!(
         ask(&mut clear, "c1", "CAPABILITY").await,
-        "* CAPABILITY IMAP4rev1 AUTH=PLAIN LOGIN NAMESPACE IDLE\r\nc1 OK CAPABILITY completed\r\n"
+        "* CAPABILITY IMAP4rev1 AUTH=PLAIN IDLE NAMESPACE UNSELECT MOVE SPECIAL-USE ID\r\nc1 OK CAPABILITY completed\r\n"
     );
-    assert_eq!(ask(&mut clear, "c2", &format!("LOGIN {USER} s3cret")).await, "c2 NO LOGIN failed: Internal error\r\n");
+    assert!(ask(&mut clear, "c2", &format!("LOGIN {USER} {}", memory_store::test_password())).await.starts_with("c2 OK"));
     assert_eq!(ask(&mut clear, "c3", "STARTTLS").await, "c3 NO STARTTLS unavailable\r\n");
 }
 
@@ -166,8 +164,8 @@ fn credentials_never_reach_the_logs() {
 
 #[test]
 fn plain_responses_are_decoded() {
-    let data = general_purpose::STANDARD.encode(format!("\0{USER}\0s3cret"));
-    assert_eq!(parse_plain(&data), Some((USER.to_string(), "s3cret".to_string())));
+    let data = general_purpose::STANDARD.encode(format!("\0{USER}\0{}", memory_store::test_password()));
+    assert_eq!(parse_plain(&data), Some((USER.to_string(), memory_store::test_password())));
     assert_eq!(parse_plain("%%%"), None);
     assert_eq!(parse_plain(&general_purpose::STANDARD.encode("no-separator")), None);
 }

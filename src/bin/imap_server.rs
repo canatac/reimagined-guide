@@ -1,5 +1,4 @@
 use simple_smtp_server::imap_server::{ImapServer, TlsSettings};
-use simple_smtp_server::logic::Logic;
 use std::env;
 use std::sync::Arc;
 
@@ -72,11 +71,13 @@ async fn main() -> std::io::Result<()> {
         println!("MongoDB connection ready.");
     }
 
-    let logic = Arc::new(Logic::new(client));
+    // #932: the protocol reads the messages through its port, implemented
+    // by the MongoDB adapter.
+    let store = Arc::new(simple_smtp_server::logic::mongo_adapter::MongoDatabaseAdapter::new(client));
     // #927: TLS from the certificate of SMTP (CERT_PATH, KEY_PATH): STARTTLS
     // on IMAP_SERVER, implicit TLS on IMAPS_SERVER (default 0.0.0.0:993).
     let tls = TlsSettings::from_env();
-    let mut server = ImapServer::new(logic).with_tls(tls.clone());
+    let mut server = ImapServer::new(store).with_tls(tls.clone());
     let imap_server_address = env::var("IMAP_SERVER")
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("IMAP_SERVER must be set: {e}")))?;
     if tls.acceptor.is_some() {

@@ -13,6 +13,7 @@ use std::sync::Arc;
 mod calendar;
 mod email_bodies;
 mod emails;
+mod imap_store;
 mod mailboxes;
 mod mailboxes_user;
 mod trait_impl;
