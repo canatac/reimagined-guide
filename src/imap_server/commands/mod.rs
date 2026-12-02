@@ -19,21 +19,18 @@ impl ImapServer {
         let trace_id = generate_trace_id();
         let user = Self::current_user(sessions, session_id);
 
-        log_imap_command(
-            session_id,
-            user.as_deref(),
-            &command_name,
-            &trace_id,
-            &command_parts[2..],
-        );
+        // #927: the arguments of LOGIN (the password) never reach the trace.
+        let logged_args: &[&str] = if command_name == "LOGIN" { &[] } else { &command_parts[2..] };
+        log_imap_command(session_id, user.as_deref(), &command_name, &trace_id, logged_args);
 
         let start = std::time::Instant::now();
         let result = match command_name.as_str() {
             "APPEND" => self.handle_append(tag, command_parts),
-            "CAPABILITY" => format!("* CAPABILITY IMAP4rev1 AUTH=PLAIN LOGIN NAMESPACE IDLE\r\n{} OK CAPABILITY completed\r\n", tag),
+            "CAPABILITY" => format!("* CAPABILITY {}\r\n{} OK CAPABILITY completed\r\n", self.capabilities(), tag),
             "NOOP" => format!("{} OK NOOP completed\r\n", tag),
             "LOGOUT" => Self::handle_logout(tag, sessions, session_id),
             "NAMESPACE" => format!("* NAMESPACE ((\"\" \"/\")) NIL NIL\r\n{} OK NAMESPACE completed\r\n", tag),
+            "LOGIN" if self.login_disabled() => Self::privacy_required(tag),
             "LOGIN" => self.handle_login(tag, command_parts, sessions, session_id).await,
             "LIST" => self.handle_list(tag, command_parts, sessions, session_id).await,
             "SELECT" => self.handle_select(tag, command_parts, sessions, session_id).await,

@@ -112,14 +112,23 @@ services:
     image: ${SCW_REGISTRY_ENDPOINT}/smtp-server:latest
     container_name: imap-server
     restart: always
+    # #927: reads the certificate of Caddy, as smtp-server.
+    user: "0"
     ports:
       - "143:143"
       - "993:993"
       - "8080:8080"
     volumes:
       - ./emails:/app/emails
+      - caddy_data:/caddy-certs:ro
     environment:
       - IMAP_SERVER=${IMAP_SERVER}
+      # #927: STARTTLS on IMAP_SERVER, implicit TLS on IMAPS_SERVER, with the
+      # certificate of smtp-server; LOGIN refused in clear.
+      - IMAPS_SERVER=${IMAPS_SERVER:-0.0.0.0:993}
+      - IMAP_REQUIRE_STARTTLS=${IMAP_REQUIRE_STARTTLS:-true}
+      - CERT_PATH=/caddy-certs/live/${DOMAIN_NAME}.crt
+      - KEY_PATH=/caddy-certs/live/${DOMAIN_NAME}.key
       - IMAP_SERVER_API_PORT=${IMAP_SERVER_API_PORT}
       - MONGODB_USERNAME=${MONGODB_USERNAME}
       - MONGODB_PASSWORD=${MONGODB_PASSWORD}

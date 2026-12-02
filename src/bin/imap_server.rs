@@ -1,4 +1,4 @@
-use simple_smtp_server::imap_server::ImapServer;
+use simple_smtp_server::imap_server::{ImapServer, TlsSettings};
 use simple_smtp_server::logic::Logic;
 use std::env;
 use std::sync::Arc;
@@ -73,9 +73,21 @@ async fn main() -> std::io::Result<()> {
     }
 
     let logic = Arc::new(Logic::new(client));
-    let mut server = ImapServer::new(logic);
+    // #927: TLS from the certificate of SMTP (CERT_PATH, KEY_PATH): STARTTLS
+    // on IMAP_SERVER, implicit TLS on IMAPS_SERVER (default 0.0.0.0:993).
+    let tls = TlsSettings::from_env();
+    let mut server = ImapServer::new(logic).with_tls(tls.clone());
     let imap_server_address = env::var("IMAP_SERVER")
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::NotFound, format!("IMAP_SERVER must be set: {e}")))?;
+    if tls.acceptor.is_some() {
+        let imaps_address = env::var("IMAPS_SERVER").unwrap_or_else(|_| "0.0.0.0:993".to_string());
+        let mut imaps = server.clone();
+        tokio::spawn(async move {
+            if let Err(e) = imaps.run_tls(&imaps_address).await {
+                eprintln!("IMAPS server run failed: {e}");
+            }
+        });
+    }
     server.run(&imap_server_address).await
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, format!("imap server run failed: {e}")))?;
 
