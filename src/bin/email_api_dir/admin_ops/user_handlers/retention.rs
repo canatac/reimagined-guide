@@ -88,8 +88,16 @@ pub(crate) async fn purge_expired_metadata(
         "userId": user_id,
         "internalDate": { "$lt": cutoff_bson }
     };
+    // #930: the bodies moved to GridFS go with their last document.
+    let bodies = simple_smtp_server::logic::mongo_adapter::MongoDatabaseAdapter::new(std::sync::Arc::new(mongo.clone()));
+    let body_refs = bodies.body_refs(filter.clone()).await.unwrap_or_default();
     match coll.delete_many(filter).await {
-        Ok(result) => result.deleted_count as i64,
+        Ok(result) => {
+            if let Err(e) = bodies.delete_unreferenced_bodies(body_refs).await {
+                eprintln!("purge_expired_metadata: the email bodies could not be deleted: {}", e);
+            }
+            result.deleted_count as i64
+        }
         Err(e) => {
             eprintln!("purge_expired_metadata: delete error: {}", e);
             0

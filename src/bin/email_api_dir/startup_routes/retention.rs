@@ -229,10 +229,20 @@ async fn api_retention_purge(
             "headers": [],
             "purged_at": Utc::now().to_rfc3339(),
             "retention_applied": true,
-        }
+        },
+        // #930: a body moved to GridFS is purged too, never read back.
+        "$unset": { "body_ref": "", "body_size": "" },
     };
+    let bodies = simple_smtp_server::logic::mongo_adapter::MongoDatabaseAdapter::new(mongo.get_ref().clone());
+    let body_refs = bodies.body_refs(purge_filter.clone()).await.unwrap_or_default();
 
-    match emails_coll.update_many(purge_filter, purge_update).await {
+    let purged = emails_coll.update_many(purge_filter, purge_update).await;
+    if purged.is_ok() {
+        if let Err(e) = bodies.delete_unreferenced_bodies(body_refs).await {
+            eprintln!("retention: the email bodies could not be purged: {}", e);
+        }
+    }
+    match purged {
         Ok(result) => {
             let emails_affected = result.modified_count as i64;
 

@@ -133,7 +133,10 @@ impl MongoDatabaseAdapter {
         while let Some(email) = cursor.try_next().await? {
             deleted_sequence_numbers.push(email.sequence_number);
         }
+        let refs = self.body_refs(filter.clone()).await?;
         collection.delete_many(filter).await?;
+        // #930: the bodies moved to GridFS go with their last document.
+        self.delete_unreferenced_bodies(refs).await?;
         Ok(deleted_sequence_numbers)
     }
 
@@ -144,17 +147,18 @@ impl MongoDatabaseAdapter {
         _target_mailbox: &str,
     ) -> Result<()> {
         let db_name = Self::database_name();
-        let collection = self
-            .client
-            .database(&db_name)
-            .collection::<Email>("emails");
         let filter = doc! {
             "user_id": username,
             "sequence_number": sequence_set.parse::<u32>().unwrap_or(0)
         };
-        if let Some(mut email) = collection.find_one(filter).await? {
-            email.id = format!("{}_{}", email.id, chrono::Utc::now().timestamp());
-            collection.insert_one(email).await?;
+        // #930: the copy is a document, so that a body moved to GridFS keeps
+        // its reference (the file is shared, deleted with its last document).
+        let documents = self.client.database(&db_name).collection::<mongodb::bson::Document>("emails");
+        if let Some(mut document) = documents.find_one(filter).await? {
+            document.remove("_id");
+            let id = document.get_str("id").unwrap_or_default().to_string();
+            document.insert("id", format!("{}_{}", id, chrono::Utc::now().timestamp()));
+            documents.insert_one(document).await?;
         }
         Ok(())
     }

@@ -73,7 +73,8 @@ unic-langid = "0.9"
 
 mongodb = "3.8.0"
 bson = { version = "2", features = ["chrono-0_4"] }
-futures-util = "0.3.31"
+# io: the GridFS streams of the email bodies (#930).
+futures-util = { version = "0.3.31", features = ["io"] }
 warp = { version = "0.4.3", optional = true }
 
 chrono = "0.4"
