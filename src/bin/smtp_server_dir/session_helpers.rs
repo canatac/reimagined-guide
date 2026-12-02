@@ -253,7 +253,7 @@ pub(crate) fn absorb_data_line(
 }
 
 #[cfg(test)]
-mod tests {
+mod route_tests {
     use super::*;
     use simple_smtp_server::session::SessionManager;
 

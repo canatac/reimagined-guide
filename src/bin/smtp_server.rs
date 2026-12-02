@@ -50,6 +50,11 @@ use stream_helpers::StreamType;
 mod recipient_helpers;
 #[path = "smtp_server_dir/tls.rs"]
 mod tls_helpers;
+#[path = "smtp_server_dir/sasl.rs"]
+mod sasl_helpers;
+#[cfg(test)]
+#[path = "smtp_server_dir/auth_dialog_tests.rs"]
+mod auth_dialog_tests;
 #[path = "smtp_server_dir/auth.rs"]
 mod auth_helpers;
 #[path = "smtp_server_dir/session_helpers.rs"]
@@ -64,7 +69,7 @@ mod headers_helpers;
 mod commands_helpers;
 use recipient_helpers::{is_local_recipient, recipient_domain, recipient_local_part};
 use tls_helpers::{load_certs, load_key};
-use auth_helpers::{check_credentials, handle_auth_login, handle_auth_plain};
+use auth_helpers::{check_credentials, handle_auth_login, handle_auth_plain, loggable_command};
 use headers_helpers::{
     apply_parsed_header, extract_email_content, extract_session_id_from_response, parse_header_line,
     parse_message_id_header,

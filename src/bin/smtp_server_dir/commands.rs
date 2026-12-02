@@ -9,8 +9,15 @@ use simple_smtp_server::logic::Logic;
 use simple_smtp_server::session::SessionManager;
 
 use super::{
-    env_bool, handle_auth_login, handle_auth_plain, extract_email_content, CustomEmail, StreamType,
+    env_bool, handle_auth_login, handle_auth_plain, extract_email_content, loggable_command, CustomEmail,
+    StreamType,
 };
+
+/// "AUTH <MECHANISM>", alone or with an initial response (#926).
+pub(crate) fn is_auth_mechanism(upper: &str, mechanism: &str) -> bool {
+    let mut parts = upper.split_whitespace();
+    parts.next() == Some("AUTH") && parts.next() == Some(mechanism)
+}
 
 // Réponse EHLO/HELO — construit la liste de capabilities selon l'état TLS.
 pub(crate) fn handle_helo(is_tls: bool, require_starttls: bool) -> String {
@@ -76,11 +83,14 @@ fn classify_data_bdat_and_basic_responses(
         s if s.starts_with("VRFY") => {
             Some("252 Cannot VRFY user, but will accept message and attempt delivery\r\n")
         }
+        // LOGIN and PLAIN are handled by their own handlers (#926).
+        s if is_auth_mechanism(s, "LOGIN") || is_auth_mechanism(s, "PLAIN") => None,
         s if s.starts_with("AUTH") => {
             if require_starttls && !is_tls {
                 Some("530 Must issue a STARTTLS command first\r\n")
             } else {
-                Some("235 Authentication successful\r\n")
+                // A mechanism the server does not announce: never a success (#926).
+                Some("504 5.5.4 Unrecognized authentication type\r\n")
             }
         }
         s if s.starts_with("STARTTLS") => {
@@ -104,12 +114,12 @@ pub(crate) async fn process_command(
 ) -> std::io::Result<String> {
     let trimmed = command.trim();
     let upper = trimmed.to_ascii_uppercase();
-    println!("In process_command with: {}", upper.as_str());
+    println!("In process_command with: {}", loggable_command(upper.as_str()));
 
     let require_starttls = env_bool("SMTP_REQUIRE_STARTTLS", true);
     let is_tls = stream.is_tls();
 
-    if !upper.starts_with("AUTH LOGIN") && !upper.starts_with("AUTH PLAIN") {
+    if !is_auth_mechanism(&upper, "LOGIN") && !is_auth_mechanism(&upper, "PLAIN") {
         if let Some(resp) = classify_data_bdat_and_basic_responses(
             upper.as_str(),
             is_tls,
@@ -123,17 +133,25 @@ pub(crate) async fn process_command(
         s if s.starts_with("HELO") || s.starts_with("EHLO") => {
             Ok(handle_helo(is_tls, require_starttls))
         }
-        s if s.starts_with("AUTH LOGIN") => {
+        s if is_auth_mechanism(s, "LOGIN") => {
             if let Some(err) = require_tls_or_530(require_starttls, is_tls) {
                 return Ok(err);
             }
-            handle_auth_login(stream, logic.clone(), session_manager.clone()).await
+            let users = logic.clone();
+            let lookup = |username: String, password: String| async move {
+                users.authenticate_user(&username, &password).await
+            };
+            handle_auth_login(stream, trimmed, lookup, session_manager.clone()).await
         }
-        s if s.starts_with("AUTH PLAIN") => {
+        s if is_auth_mechanism(s, "PLAIN") => {
             if let Some(err) = require_tls_or_530(require_starttls, is_tls) {
                 return Ok(err);
             }
-            handle_auth_plain(trimmed, session_manager.clone()).await
+            let users = logic.clone();
+            let lookup = |username: String, password: String| async move {
+                users.authenticate_user(&username, &password).await
+            };
+            handle_auth_plain(stream, trimmed, lookup, session_manager.clone()).await
         }
         s if s.starts_with("MAIL FROM:") => {
             email.email.from = trimmed[10..].trim().to_string();
@@ -172,9 +190,15 @@ mod tests {
             (".", false, true, Some("250")),
             ("NOOP", false, true, Some("250")),
             ("VRFY root", false, true, Some("252")),
-            ("AUTH PLAIN", false, true, Some("530")),
-            ("AUTH PLAIN", true, true, Some("235")),
-            ("AUTH XOAUTH2", false, false, Some("235")),
+            // #926: LOGIN and PLAIN go to their handlers; any other
+            // mechanism is refused, never a success without credentials.
+            ("AUTH PLAIN", false, true, None),
+            ("AUTH PLAIN", true, true, None),
+            ("AUTH LOGIN dXNlcg==", true, true, None),
+            ("AUTH XOAUTH2", false, false, Some("504")),
+            ("AUTH XOAUTH2", true, true, Some("504")),
+            ("AUTH XOAUTH2", false, true, Some("530")),
+            ("AUTH CRAM-MD5", true, true, Some("504")),
             ("STARTTLS", false, true, Some("220")),
             ("STARTTLS", true, true, Some("454")),
         ];
