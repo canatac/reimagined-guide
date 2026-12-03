@@ -35,6 +35,7 @@ pub struct MemoryStore {
     users: Vec<(String, String)>,
     boxes: Mutex<BTreeMap<String, Mailbox>>,
     keys: Mutex<u64>,
+    asked: Mutex<Vec<String>>,
 }
 
 impl MemoryStore {
@@ -68,6 +69,11 @@ impl MemoryStore {
         self.boxes.lock().unwrap().get(mailbox).map(|m| m.messages.clone()).unwrap_or_default()
     }
 
+    /// The users whose folders the server asked for, in order (#934).
+    pub fn users_asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+
     pub fn mailbox_names(&self) -> Vec<String> {
         self.boxes.lock().unwrap().keys().cloned().collect()
     }
@@ -79,11 +85,13 @@ impl ImapStore for MemoryStore {
         Ok(self.users.iter().find(|(u, p)| u == username && p == password).map(|(u, _)| u.clone()))
     }
 
-    async fn mailboxes(&self, _user: &str) -> StoreResult<Vec<String>> {
+    async fn mailboxes(&self, user: &str) -> StoreResult<Vec<String>> {
+        self.asked.lock().unwrap().push(user.to_string());
         Ok(self.mailbox_names())
     }
 
-    async fn open(&self, _user: &str, mailbox: &str) -> StoreResult<Option<MailboxView>> {
+    async fn open(&self, user: &str, mailbox: &str) -> StoreResult<Option<MailboxView>> {
+        self.asked.lock().unwrap().push(user.to_string());
         let boxes = self.boxes.lock().unwrap();
         Ok(boxes.get(mailbox).map(|m| MailboxView {
             uid_validity: m.validity,

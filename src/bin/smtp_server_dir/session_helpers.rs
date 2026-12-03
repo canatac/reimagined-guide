@@ -142,6 +142,8 @@ pub(crate) async fn store_and_forward_mongo(
             write_response(stream, "550 5.1.1 User unknown\r\n").await?;
             return Ok(());
         };
+        // The Sent copy kept where the webmail reads it (#934).
+        let sender_user = simple_smtp_server::mailbox_owner::mailbox_owner(&sender_user);
 
         if !is_email_api_submission {
             if let Err(e) = logic.store_email(&sender_user, "sent", &email_to_store).await {

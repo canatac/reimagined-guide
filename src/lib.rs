@@ -1,6 +1,7 @@
 pub mod dkim_call;
 pub mod i18n;
 pub mod logic;
+pub mod mailbox_owner;
 pub use logic::LogicTrait;
 pub mod dkim_payload;
 pub mod sent_copy;
