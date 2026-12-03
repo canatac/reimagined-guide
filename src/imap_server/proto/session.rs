@@ -84,7 +84,8 @@ impl Session {
         }
         match self.store.authenticate(username, password).await {
             Ok(Some(user)) => {
-                self.user = Some(user);
+                // The messages are kept under the local part (#934).
+                self.user = Some(crate::mailbox_owner::mailbox_owner(&user));
                 format!("{} OK [CAPABILITY {}] {} completed\r\n", tag, self.capabilities(), command)
             }
             Ok(None) => {
