@@ -10,6 +10,11 @@ pub(crate) async fn api_send(
     bus: web::Data<EventBus>,
     mongo: web::Data<Arc<mongodb::Client>>,
 ) -> impl Responder {
+    if let Some(resp) =
+        crate::session_identity::reject_foreign_sender(&req, mongo.get_ref(), body.from.as_deref()).await
+    {
+        return resp;
+    }
     let validated = match validate_send_request(&body, &req) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -118,6 +123,11 @@ pub(crate) async fn api_send_schedule(
     req: actix_web::HttpRequest,
     mongo: web::Data<Arc<mongodb::Client>>,
 ) -> impl Responder {
+    if let Some(resp) =
+        crate::session_identity::reject_foreign_sender(&req, mongo.get_ref(), body.from.as_deref()).await
+    {
+        return resp;
+    }
     let user_id = resolve_user_id(&req);
 
     let to = join_recipients(&body.to);

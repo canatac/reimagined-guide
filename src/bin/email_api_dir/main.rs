@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 #[path = "admin_auth.rs"]
 mod admin_auth;
 mod auth_handlers;
+mod session_identity;
 mod crypto_handlers;
 mod monitoring_handlers;
 mod mailbox;
@@ -226,6 +227,10 @@ async fn main() -> std::io::Result<()> {
         .set_certificate_chain_file(fullchain_path)
         .map_err(|e| IoError::other(format!("invalid fullchain file: {e}")))?;
 
+    if session_identity::trust_client_headers() {
+        eprintln!("WARNING: TRUST_CLIENT_USER_HEADERS is on: x-user-id / x-user-email are not checked against the session");
+    }
+
     // Start HTTP server on 8000 (for frontend proxy, no TLS)
     let http_logic = logic.clone();
     let http_mongo = mongo_data.clone();
@@ -236,6 +241,8 @@ async fn main() -> std::io::Result<()> {
     let http_server = actix_web::rt::spawn(async move {
         let server = HttpServer::new(move || {
             App::new()
+                // The user comes from the session; CORS stays outermost (preflights).
+                .wrap(actix_web::middleware::from_fn(session_identity::session_identity))
                 .wrap(startup::build_cors_layer())
                 .app_data(http_logic.clone())
                 .app_data(http_mongo.clone())
