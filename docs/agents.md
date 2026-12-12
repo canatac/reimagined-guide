@@ -81,7 +81,17 @@ email_api tokens revoke <token-id>        # refused from the next request on
   daily counters live in the `api_token_usage` collection (kept 180 days).
 - The holder sees its own limits and use with `GET /api/agent/v1/me` (MCP: `whoami`).
 
-## 4. What a token can never do
+## 4. Attachments
+
+Drafts and sends take attachments (`attachments: [{filename, contentType,
+contentBase64}]`, 10 files and 10 MB in all). A draft is saved in the
+mailbox's Drafts folder, so the webmail and IMAP clients show it with its
+files; the answer's `webPath` opens it in the webmail.
+
+With `mailbox-mcp`, the agent gives file paths; only files in the allowed
+folders are read, never hidden ones (see its README).
+
+## 5. What a token can never do
 
 - Read or write another mailbox: the mailbox is the token's, whatever the request says.
 - Choose the sender: mail is always sent from the token's mailbox.

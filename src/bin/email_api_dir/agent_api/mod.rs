@@ -5,6 +5,7 @@
 //! mailbox is the one the token was issued for. Each request is counted in
 //! `api_token_usage` and refused once a daily quota is reached.
 
+mod attachments;
 mod cli;
 mod handlers;
 mod self_service;
@@ -23,9 +24,43 @@ pub(crate) fn register_agent_routes(cfg: &mut web::ServiceConfig) {
     cfg.route("/api/agent/v1/me", web::get().to(handlers::me))
         .route("/api/agent/v1/emails", web::get().to(handlers::list_emails))
         .route("/api/agent/v1/emails/{id}", web::get().to(handlers::get_email))
-        .route("/api/agent/v1/drafts", web::post().to(handlers::create_draft))
-        .route("/api/agent/v1/send", web::post().to(handlers::send))
-        .route("/api/agent/v1/openapi.yaml", web::get().to(openapi));
+        .route("/api/agent/v1/openapi.yaml", web::get().to(openapi))
+        .service(
+            web::resource("/api/agent/v1/drafts")
+                .app_data(message_json_config())
+                .route(web::post().to(handlers::create_draft)),
+        )
+        .service(
+            web::resource("/api/agent/v1/send")
+                .app_data(message_json_config())
+                .route(web::post().to(handlers::send)),
+        );
+}
+
+/// Drafts and sends carry attachments in base64: a larger body than the
+/// default, and JSON errors an agent can read.
+fn message_json_config() -> web::JsonConfig {
+    web::JsonConfig::default()
+        .limit(attachments::MAX_BODY_BYTES)
+        .error_handler(|err, _req| {
+            let too_large = matches!(
+                err,
+                actix_web::error::JsonPayloadError::Overflow { .. }
+                    | actix_web::error::JsonPayloadError::OverflowKnownLength { .. }
+            );
+            let resp = if too_large {
+                HttpResponse::PayloadTooLarge().json(serde_json::json!({
+                    "code": "ATTACHMENTS_TOO_LARGE",
+                    "message": format!("Attachments over {} MB in all", attachments::MAX_TOTAL_BYTES / (1024 * 1024)),
+                }))
+            } else {
+                HttpResponse::BadRequest().json(serde_json::json!({
+                    "code": "INVALID_JSON",
+                    "message": err.to_string(),
+                }))
+            };
+            actix_web::error::InternalError::from_response(err, resp).into()
+        })
 }
 
 /// GET /api/agent/v1/openapi.yaml — public, so agents can discover the API.

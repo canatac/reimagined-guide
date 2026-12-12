@@ -4,12 +4,15 @@
 //! Configuration (environment):
 //! - `MAILBOX_API_URL`: base URL of the server, e.g. `https://mail.example.org`
 //! - `MAILBOX_API_TOKEN`: an API token (`mbx_...`) issued with `email_api tokens create`
+//! - `MAILBOX_ATTACH_DIRS` (optional): folders whose files may be attached;
+//!   default: the folder the server is started in
 //!
 //! The token decides what the agent may do (read, draft, send), until when,
 //! and how much per day. This program holds no other secret.
 
 mod api;
 mod extract;
+mod files;
 mod protocol;
 mod tools;
 

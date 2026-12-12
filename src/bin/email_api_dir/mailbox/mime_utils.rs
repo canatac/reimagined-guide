@@ -24,6 +24,12 @@ pub(crate) struct EmailDto {
     pub folder: String,
     pub from: EmailAddressDto,
     pub to: Vec<EmailAddressDto>,
+    /// For a draft to be resumed with its recipients.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cc: Vec<EmailAddressDto>,
+    /// For a draft to be resumed in its thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
     pub subject: String,
     pub preview: String,
     pub body: String,
@@ -235,12 +241,29 @@ pub(crate) fn email_to_dto_with_account(
         })
         .collect();
 
+    let header = |name: &str| {
+        email
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let cc_list: Vec<EmailAddressDto> = header("cc")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(parse_address)
+        .collect();
     EmailDto {
         id,
         thread_id: message_id.clone(),
         folder: folder.to_ascii_lowercase(),
         from: parse_address(&email.from),
         to: to_list,
+        cc: cc_list,
+        in_reply_to: header("in-reply-to"),
         subject: email.subject.clone(),
         preview,
         body: if include_body {

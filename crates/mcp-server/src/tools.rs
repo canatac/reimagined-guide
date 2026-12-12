@@ -1,7 +1,7 @@
 //! The tools offered to the agent, each mapped to one route of the agent API.
 
 use crate::api::Api;
-use crate::extract;
+use crate::{extract, files};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,11 @@ fn message_schema() -> Value {
             "cc": { "type": "array", "items": { "type": "string" } },
             "subject": { "type": "string" },
             "body": { "type": "string", "description": "Plain text" },
-            "in_reply_to": { "type": "string", "description": "Message-ID of the email answered, to keep the thread" }
+            "in_reply_to": { "type": "string", "description": "Message-ID of the email answered, to keep the thread" },
+            "attachments": {
+                "type": "array", "items": { "type": "string" },
+                "description": "Paths of local files to attach, e.g. a PDF or Word file you just generated (10 files and 10 MB in all at most; only files in the allowed folders, never hidden files)"
+            }
         },
         "required": ["to", "subject", "body"]
     })
@@ -55,12 +59,12 @@ pub fn definitions() -> Value {
         },
         {
             "name": "create_draft",
-            "description": "Save a draft in the mailbox for a person to review and send. Nothing is sent. Needs the draft scope.",
+            "description": "Save a draft, with attachments if any, in the Drafts folder for the person to review and send; returns the link that opens it in the webmail. Nothing is sent. Prefer this to send_email unless the person explicitly asked to send. When you have produced a file meant for someone (a quote, a report, a letter), offer it in one line, e.g. \"Shall I put it in a draft for Marie?\"; not after every file. Needs the draft scope.",
             "inputSchema": message_schema()
         },
         {
             "name": "send_email",
-            "description": "Send an email from this mailbox. Needs the send scope; limited per day and possibly to some recipient domains.",
+            "description": "Send an email, with attachments if any, from this mailbox. Only when the person asked to send: first tell them the recipients, the subject and the files attached. Needs the send scope; limited per day and possibly to some recipient domains.",
             "inputSchema": message_schema()
         }
     ])
@@ -73,8 +77,11 @@ pub async fn call(api: &Api, name: &str, args: &Value) -> Value {
         "list_emails" => api.get(&format!("/emails{}", list_query(args))).await,
         "read_email" => read_email(api, args).await,
         "wait_for_email" => wait_for_email(api, args).await,
-        "create_draft" => api.post("/drafts", &message(args)).await,
-        "send_email" => api.post("/send", &message(args)).await,
+        "create_draft" => create_draft(api, args).await,
+        "send_email" => match with_files(args) {
+            Ok(m) => api.post("/send", &m).await,
+            Err(e) => Err(e),
+        },
         other => Err(format!("unknown tool: {other}")),
     };
     match outcome {
@@ -116,6 +123,21 @@ pub fn message(args: &Value) -> Value {
         "body": args["body"].as_str().unwrap_or(""),
         "inReplyTo": str_arg(args, "in_reply_to"),
     })
+}
+
+/// The message with the local files of `args["attachments"]` read.
+fn with_files(args: &Value) -> Result<Value, String> {
+    let mut m = message(args);
+    m["attachments"] = json!(files::load(args, &files::allowed_roots())?);
+    Ok(m)
+}
+
+async fn create_draft(api: &Api, args: &Value) -> Result<Value, String> {
+    let mut draft = api.post("/drafts", &with_files(args)?).await?;
+    if let Some(path) = draft["webPath"].as_str() {
+        draft["webUrl"] = json!(format!("{}{path}", api.origin()));
+    }
+    Ok(draft)
 }
 
 fn with_extracts(mut email: Value) -> Value {

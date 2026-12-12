@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 pub struct Api {
+    origin: String,
     base: String,
     token: String,
     http: reqwest::Client,
@@ -20,11 +21,18 @@ impl Api {
             .user_agent(concat!("mailbox-mcp/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| format!("HTTP client: {e}"))?;
+        let origin = base.trim_end_matches('/').to_string();
         Ok(Api {
-            base: format!("{}/api/agent/v1", base.trim_end_matches('/')),
+            base: format!("{origin}/api/agent/v1"),
+            origin,
             token,
             http,
         })
+    }
+
+    /// The server's URL, which also serves the webmail.
+    pub fn origin(&self) -> &str {
+        &self.origin
     }
 
     /// GET `path` (with an already encoded query string, if any).

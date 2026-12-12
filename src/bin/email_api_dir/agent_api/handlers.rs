@@ -9,11 +9,12 @@ use simple_smtp_server::entities::Email;
 use simple_smtp_server::logic::Logic;
 use std::sync::Arc;
 
+use super::attachments::{self, AgentAttachment};
 use super::{authenticate, authorize, count_use, refuse};
 use crate::{
-    apply_dkim_signature, build_email_and_message_id, decoded_mail_body_for_ui, dispatch_and_finalize, email_to_detail_dto,
+    apply_dkim_signature, build_body_with_attachments, build_email_and_message_id, decoded_mail_body_for_ui, dispatch_and_finalize, email_to_detail_dto,
     email_to_list_dto, folder_to_mailboxes, from_address_for_user, maybe_enqueue_for_undo,
-    upsert_draft_for, validate_send_request_for, ComposeSendRequest, EventBus,
+    validate_send_request_for, ComposeSendRequest, EventBus,
 };
 
 type Mongo = web::Data<Arc<mongodb::Client>>;
@@ -134,6 +135,8 @@ pub(crate) struct AgentMessage {
     body: String,
     #[serde(default)]
     in_reply_to: Option<String>,
+    #[serde(default)]
+    attachments: Vec<AgentAttachment>,
 }
 
 impl AgentMessage {
@@ -142,22 +145,104 @@ impl AgentMessage {
     }
 }
 
-/// POST /api/agent/v1/drafts — saved in the user's drafts, nothing is sent.
-pub(crate) async fn create_draft(req: HttpRequest, body: web::Json<AgentMessage>, mongo: Mongo) -> HttpResponse {
+/// The plain text of an agent as the HTML body the web app shows.
+fn text_to_html(text: &str) -> String {
+    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    escaped.replace("\r\n", "\n").replace('\n', "<br>\n")
+}
+
+fn refuse_attachments(r: attachments::Refused) -> HttpResponse {
+    let status = actix_web::http::StatusCode::from_u16(r.status).unwrap_or(actix_web::http::StatusCode::BAD_REQUEST);
+    HttpResponse::build(status).json(serde_json::json!({ "code": r.code, "message": r.message }))
+}
+
+/// The request of the web app's send pipeline for this message.
+fn compose_request(m: &AgentMessage, files: &[attachments::Checked]) -> Option<ComposeSendRequest> {
+    let as_objects = |list: &[String]| list.iter().map(|a| serde_json::json!({ "email": a })).collect::<Vec<_>>();
+    let files: Vec<_> = files
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "filename": f.filename, "contentType": f.content_type, "size": f.size, "dataBase64": f.data_base64,
+            })
+        })
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "to": as_objects(&m.to),
+        "cc": as_objects(&m.cc),
+        "subject": m.subject,
+        "body": text_to_html(&m.body),
+        "inReplyTo": m.in_reply_to,
+        "attachments": files,
+    }))
+    .ok()
+}
+
+/// POST /api/agent/v1/drafts — saved in the user's Drafts folder, with its
+/// attachments: the web app and IMAP clients show it, nothing is sent.
+pub(crate) async fn create_draft(
+    req: HttpRequest,
+    body: web::Json<AgentMessage>,
+    logic: web::Data<Arc<Logic>>,
+    mongo: Mongo,
+) -> HttpResponse {
     let caller = authorized!(req, mongo, Some(Scope::Draft));
     let m = body.into_inner();
-    let draft = serde_json::json!({
-        "to": m.to.join(", "),
-        "cc": m.cc.join(", "),
-        "subject": m.subject,
-        "body": m.body,
-        "inReplyTo": m.in_reply_to,
-        "createdBy": format!("api token {}", caller.token.token_id),
-    });
-    let serde_json::Value::Object(obj) = draft else {
-        return HttpResponse::InternalServerError().finish();
+    let files = match attachments::check(&m.attachments) {
+        Ok(f) => f,
+        Err(r) => return refuse_attachments(r),
     };
-    upsert_draft_for(mongo.get_ref(), &caller.token.user_id, obj).await
+    let Some(compose) = compose_request(&m, &files) else {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "message": "Invalid message" }));
+    };
+    let user_id = &caller.token.user_id;
+    let (mime_body, content_type) = match build_body_with_attachments(&compose.body, &compose.attachments) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::BadRequest().json(serde_json::json!({ "code": "ATTACHMENT_INVALID", "message": e })),
+    };
+    let draft = draft_email(user_id, &m, mime_body, content_type);
+    if let Err(e) = logic.store_email(user_id, "drafts", &draft).await {
+        eprintln!("agent api: store draft failed: {e}");
+        return HttpResponse::InternalServerError().json(serde_json::json!({ "message": "Could not save the draft" }));
+    }
+    let files: Vec<_> = files
+        .iter()
+        .map(|f| serde_json::json!({ "filename": f.filename, "contentType": f.content_type, "size": f.size }))
+        .collect();
+    HttpResponse::Created().json(serde_json::json!({
+        "id": draft.id,
+        "folder": "drafts",
+        "to": m.to,
+        "cc": m.cc,
+        "subject": m.subject,
+        "attachments": files,
+        "webPath": format!("/compose?draft={}", draft.id),
+    }))
+}
+
+/// The draft as a message of the Drafts folder.
+fn draft_email(user_id: &str, m: &AgentMessage, mime_body: String, content_type: String) -> Email {
+    let from = from_address_for_user(user_id);
+    let id = uuid::Uuid::new_v4().to_string();
+    let domain = from.rsplit_once('@').map_or("localhost", |(_, d)| d);
+    let mut headers = vec![
+        ("Message-ID".to_string(), format!("<{id}@{domain}>")),
+        ("Date".to_string(), Utc::now().to_rfc2822()),
+        ("MIME-Version".to_string(), "1.0".to_string()),
+        ("Content-Type".to_string(), content_type),
+    ];
+    let cc = m.cc.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).collect::<Vec<_>>().join(", ");
+    if !cc.is_empty() {
+        headers.push(("Cc".to_string(), cc));
+    }
+    if let Some(r) = m.in_reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        headers.push(("In-Reply-To".to_string(), r.to_string()));
+    }
+    let to = m.to.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).collect::<Vec<_>>().join(", ");
+    let mut email = Email::new(&id, &from, &to, &m.subject, &mime_body);
+    email.headers = headers;
+    email.flags = vec!["\\Draft".to_string(), "\\Seen".to_string()];
+    email
 }
 
 /// POST /api/agent/v1/send — same pipeline as the web app (DKIM, undo window,
@@ -178,20 +263,16 @@ pub(crate) async fn send(
     if let Err(e) = api_tokens::check_recipients(&token, &m.recipients()) {
         return refuse(e);
     }
+    let files = match attachments::check(&m.attachments) {
+        Ok(f) => f,
+        Err(r) => return refuse_attachments(r),
+    };
     let caller = match count_use(&req, mongo.get_ref(), token, Some(Scope::Send)).await {
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    let as_objects = |list: &[String]| list.iter().map(|a| serde_json::json!({ "email": a })).collect::<Vec<_>>();
-    let compose: ComposeSendRequest = match serde_json::from_value(serde_json::json!({
-        "to": as_objects(&m.to),
-        "cc": as_objects(&m.cc),
-        "subject": m.subject,
-        "body": m.body,
-        "inReplyTo": m.in_reply_to,
-    })) {
-        Ok(c) => c,
-        Err(_) => return HttpResponse::BadRequest().json(serde_json::json!({ "message": "Invalid message" })),
+    let Some(compose) = compose_request(&m, &files) else {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "message": "Invalid message" }));
     };
     let validated = match validate_send_request_for(&compose, caller.token.user_id.clone()) {
         Ok(v) => v,
