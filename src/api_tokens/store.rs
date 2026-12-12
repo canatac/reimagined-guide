@@ -106,3 +106,44 @@ pub async fn usage_history(
         .try_collect()
         .await
 }
+
+/// Tokens of `user_id` that are neither revoked nor expired at `now`.
+pub async fn count_active(
+    client: &Client,
+    db: &str,
+    user_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> mongodb::error::Result<u64> {
+    tokens(client, db)
+        .count_documents(doc! {
+            "user_id": user_id,
+            "revoked": { "$ne": true },
+            "expires_at": { "$gt": bson::DateTime::from_chrono(now) },
+        })
+        .await
+}
+
+/// Revoke a token only if it belongs to `user_id`. Returns false otherwise.
+pub async fn revoke_owned(client: &Client, db: &str, token_id: &str, user_id: &str) -> mongodb::error::Result<bool> {
+    let r = tokens(client, db)
+        .update_one(
+            doc! { "token_id": token_id, "user_id": user_id },
+            doc! { "$set": { "revoked": true } },
+        )
+        .await?;
+    Ok(r.matched_count > 0)
+}
+
+/// Counters of these tokens for one day (tokens unused that day are absent).
+pub async fn usage_on(
+    client: &Client,
+    db: &str,
+    token_ids: &[String],
+    day: &str,
+) -> mongodb::error::Result<Vec<DailyUsage>> {
+    usage(client, db)
+        .find(doc! { "token_id": { "$in": token_ids }, "day": day })
+        .await?
+        .try_collect()
+        .await
+}

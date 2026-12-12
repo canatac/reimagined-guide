@@ -7,8 +7,10 @@
 
 mod cli;
 mod handlers;
+mod self_service;
 
 pub(crate) use cli::run_token_cli;
+pub(crate) use self_service::register_self_service_routes;
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use chrono::Utc;

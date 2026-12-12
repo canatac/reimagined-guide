@@ -8,6 +8,7 @@
 //! Format: `mbx_<token_id>_<secret>`. The id is public (it appears in logs and
 //! in the admin CLI), the secret never leaves the holder.
 
+pub mod self_service;
 pub mod store;
 
 use chrono::{DateTime, Utc};
