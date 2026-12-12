@@ -96,14 +96,40 @@ paths:
     post:
       operationId: createDraft
       summary: Save a draft for a person to review; nothing is sent (scope draft)
+      description: |
+        The draft, with its attachments, is a message of the mailbox's Drafts
+        folder: the webmail and IMAP clients show it. `webPath`, on the same
+        host as this API, opens it in the webmail's composer.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/Message" }
       responses:
-        "200": { description: The saved draft, with its id }
+        "201":
+          description: The saved draft
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  folder: { type: string, enum: [drafts] }
+                  to: { type: array, items: { type: string } }
+                  cc: { type: array, items: { type: string } }
+                  subject: { type: string }
+                  attachments:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        filename: { type: string }
+                        contentType: { type: string }
+                        size: { type: integer, description: Bytes }
+                  webPath: { type: string, example: "/compose?draft=4f0c..." }
+        "400": { $ref: "#/components/responses/Refused" }
         "401": { $ref: "#/components/responses/Refused" }
+        "413": { $ref: "#/components/responses/Refused" }
         "403": { $ref: "#/components/responses/Refused" }
         "429": { $ref: "#/components/responses/Refused" }
 
@@ -123,7 +149,9 @@ paths:
             schema: { $ref: "#/components/schemas/Message" }
       responses:
         "200": { description: Sent (or queued for the undo window) }
+        "400": { $ref: "#/components/responses/Refused" }
         "401": { $ref: "#/components/responses/Refused" }
+        "413": { $ref: "#/components/responses/Refused" }
         "403": { $ref: "#/components/responses/Refused" }
         "429": { $ref: "#/components/responses/Refused" }
 
@@ -137,8 +165,10 @@ components:
   responses:
     Refused:
       description: |
+        400 ATTACHMENT_INVALID, ATTACHMENTS_TOO_MANY, INVALID_JSON;
         401 TOKEN_MISSING, TOKEN_MALFORMED, TOKEN_UNKNOWN, TOKEN_REVOKED, TOKEN_EXPIRED;
         403 SCOPE_MISSING, RECIPIENT_DOMAIN_NOT_ALLOWED;
+        413 ATTACHMENTS_TOO_LARGE;
         429 DAILY_REQUEST_QUOTA_EXCEEDED, DAILY_SEND_QUOTA_EXCEEDED (reset at 00:00 UTC).
       content:
         application/json:
@@ -176,8 +206,19 @@ components:
         to: { type: array, items: { type: string } }
         cc: { type: array, items: { type: string } }
         subject: { type: string }
-        body: { type: string, description: Plain text }
+        body: { type: string, description: Plain text; line breaks are kept }
         inReplyTo: { type: string, description: Message-ID of the email answered }
+        attachments:
+          type: array
+          maxItems: 10
+          description: 10 MB in all, decoded
+          items:
+            type: object
+            required: [filename, contentBase64]
+            properties:
+              filename: { type: string, description: The name only; a path is cut to its last part }
+              contentType: { type: string, description: "type/subtype; guessed from the file name when absent" }
+              contentBase64: { type: string, description: The file, in standard base64 }
 
     Email:
       type: object
