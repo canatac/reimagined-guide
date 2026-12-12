@@ -192,6 +192,7 @@ pub(crate) fn register_http_routes(cfg: &mut web::ServiceConfig) {
     register_compliance_routes(cfg);
     register_retention_routes(cfg);
     register_e2e_routes(cfg);
+    crate::agent_api::register_agent_routes(cfg);
 }
 
 #[cfg(test)]

@@ -42,7 +42,14 @@ pub(crate) fn validate_send_request(
     body: &ComposeSendRequest,
     req: &actix_web::HttpRequest,
 ) -> Result<ValidatedSendRequest, HttpResponse> {
-    let user_id = resolve_user_id(req);
+    validate_send_request_for(body, resolve_user_id(req))
+}
+
+/// Same as `validate_send_request`, for a user already authenticated (agent API).
+pub(crate) fn validate_send_request_for(
+    body: &ComposeSendRequest,
+    user_id: String,
+) -> Result<ValidatedSendRequest, HttpResponse> {
     let from = body
         .from
         .as_ref()

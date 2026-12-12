@@ -53,6 +53,7 @@ pub(crate) use mime_utils::{
     email_to_dto, email_to_dto_with_account, parse_address, strip_tags, EmailAddressDto, EmailDto,
 };
 pub(crate) use mime_attachments::{extract_attachments_for_ui, ExtractedAttachment};
+pub(crate) use mime_body::decoded_mail_body_for_ui;
 
 #[cfg(test)]
 mod tests {

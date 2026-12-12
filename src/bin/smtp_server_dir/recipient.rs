@@ -34,6 +34,9 @@ pub(crate) fn recipient_local_part(raw_to: &str) -> Option<String> {
 
     let mut parts = addr.split('@');
     let local = parts.next()?.trim().to_ascii_lowercase();
+    // Subaddressing: `alice+anything@` is delivered to `alice`, so that a
+    // test or an agent can use a fresh address per run (wait_for_email).
+    let local = local.split('+').next().unwrap_or_default().to_string();
     let domain = parts.next()?.trim().trim_end_matches('.').to_ascii_lowercase();
     if local.is_empty() {
         return None;
@@ -127,5 +130,12 @@ mod tests {
     #[test]
     fn recipient_local_part_with_brackets() {
         assert_eq!(recipient_local_part("<<EMAIL>>"), Some("user".to_string()));
+    }
+
+    #[test]
+    fn recipient_local_part_drops_the_subaddress() {
+        assert_eq!(recipient_local_part("ci+run42@misfits.ai"), Some("ci".to_string()));
+        assert_eq!(recipient_local_part("<Alice+Signup@mail.misfits.ai>"), Some("alice".to_string()));
+        assert_eq!(recipient_local_part("+x@misfits.ai"), None);
     }
 }
