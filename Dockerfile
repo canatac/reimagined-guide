@@ -1,5 +1,6 @@
 # Stage 1: Builder — cache dependencies separately from app code
-FROM rust:1.89-bookworm AS builder
+# Rust >= 1.94.1: required by mongodb 3.11 (dependencies are resolved at build time).
+FROM rust:1.97.0-bookworm AS builder
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
