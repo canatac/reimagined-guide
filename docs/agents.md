@@ -91,7 +91,17 @@ files; the answer's `webPath` opens it in the webmail.
 With `mailbox-mcp`, the agent gives file paths; only files in the allowed
 folders are read, never hidden ones (see its README).
 
-## 5. What a token can never do
+## 5. Following up on replies
+
+Give a message a `replyTag` (an invoice or order number) and it is sent from
+`name+TAG@your-domain`. The SMTP server delivers mail for `name+anything` to
+`name`, so the replies land in the same mailbox and carry the reference in
+their recipient, whatever the subject becomes: `GET /emails?q=TAG` (MCP:
+`list_emails` or `wait_for_email` with `query`) finds them. Only the tag is
+the agent's choice; the address stays the token's mailbox. A draft keeps its
+tagged sender when a person sends it from the webmail.
+
+## 6. What a token can never do
 
 - Read or write another mailbox: the mailbox is the token's, whatever the request says.
 - Choose the sender: mail is always sent from the token's mailbox.

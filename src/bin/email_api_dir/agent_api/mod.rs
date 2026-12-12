@@ -8,6 +8,7 @@
 mod attachments;
 mod cli;
 mod handlers;
+mod reply_tag;
 mod self_service;
 
 pub(crate) use cli::run_token_cli;

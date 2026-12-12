@@ -57,6 +57,13 @@ Claude Desktop and other clients (`mcpServers` in their JSON config):
 | `create_draft` | draft | Saves a draft, with attachments, in the Drafts folder; returns the link that opens it in the webmail. Nothing is sent |
 | `send_email` | send | Sends from the token's mailbox, with attachments, within the token's quotas |
 
+### Following up on replies
+
+`create_draft` and `send_email` take `reply_tag`, a case reference such as an
+invoice number: the email is sent from `name+TAG@domain`, and the replies come
+back carrying it. `list_emails` or `wait_for_email` with `query: "TAG"` find
+them later, in this conversation or another one.
+
 ### Attachments
 
 `create_draft` and `send_email` take `attachments`, a list of local file paths
