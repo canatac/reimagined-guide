@@ -150,7 +150,7 @@ fn decode_from_synthetic_boundary(body: &str) -> Option<(String, String, String)
     decode_parts_from_parsed(&parsed)
 }
 
-pub(super) fn decoded_mail_body_for_ui(email: &Email) -> (String, String, String) {
+pub(crate) fn decoded_mail_body_for_ui(email: &Email) -> (String, String, String) {
     let raw_mime = raw_mime_from_email(email);
 
     if let Ok(parsed) = mailparse::parse_mail(raw_mime.as_bytes()) {

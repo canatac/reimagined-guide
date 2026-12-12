@@ -18,11 +18,13 @@ This project implements **robust, secure, and efficient SMTP and IMAP servers** 
 - **Email storage** (MongoDB or local filesystem).
 - **DKIM signature handling** (optional).
 - **Environment variable configuration** (`.env.example` provided).
+- **Mailboxes for AI agents**: scoped, expiring, quota-limited API tokens (`/api/agent/v1`) and an MCP server, [`mailbox-mcp`](crates/mcp-server/README.md). See [docs/agents.md](docs/agents.md).
 - **Hermes gateway** (`POST /api/hermes/chat`, `POST /api/hermes/runs`, `GET /api/hermes/runs/{run_id}`, `GET /api/hermes/runs/{run_id}/events`) for secure server-to-server AI calls, including optional explicit `sessionId`/`sessionKey` overrides for cross-service thread continuity and SSE passthrough.
 
 ### 1.3 Technology Stack
 - **Rust** (2021 edition)
 - **Tokio** (async runtime)
+- **actix-web** (HTTP API)
 - **Rustls** (TLS)
 - **MongoDB** (database)
 - **Serde** (serialization)
@@ -80,12 +82,18 @@ The project consists of **two async servers** (Tokio-based):
 ### `src/`
 - **`bin/`**: Binary entry points.
   - `smtp_server.rs`: **Async SMTP server** (Tokio, Rustls).
-  - `email_api.rs`: Email API server (Warp).
+  - `email_api_dir/`: Email API server (actix-web), including the agent API (`agent_api/`)
+    and the token admin command (`email_api tokens ...`).
   - `imap_server.rs`: **Async IMAP server** (Tokio, MongoDB).
   - `client.rs`: SMTP client CLI.
 - **`logic/`**: Core business logic (MongoDB, email processing).
 - **`smtp_client/`**: SMTP client library (async, Rustls).
 - **`imap_server/`**: IMAP server implementation (async, Tokio).
+- **`api_tokens/`**: API tokens of the agent API (scopes, expiry, daily quotas).
+
+### `crates/`
+- **`domain/`**: Domain types and ports.
+- **`mcp-server/`**: `mailbox-mcp`, the MCP server for AI agents.
 
 ### Other Files
 - **`docker-compose.yml`**: Docker Compose for MongoDB, SMTP, and IMAP servers.
@@ -209,6 +217,15 @@ docker compose exec mongodb mongosh --eval "use mailserver; db.emails.find().pre
 telnet localhost 143
 # or
 openssl s_client -connect localhost:993 -crlf
+```
+
+---
+
+### 7.4 Give a Mailbox to an AI Agent
+```bash
+# Issue a read-only token for the mailbox "ci-tests", valid 30 days
+docker compose exec email-api email_api tokens create --user ci-tests --label "e2e tests"
+# Then point an MCP client at the server with mailbox-mcp (see crates/mcp-server/README.md)
 ```
 
 ---

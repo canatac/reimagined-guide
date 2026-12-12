@@ -13,6 +13,7 @@ pub mod security;
 pub mod session;
 pub mod smtp_client;
 pub mod webhook;
+pub mod api_tokens;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,196 @@
+openapi: "3.1.0"
+info:
+  title: Agent API
+  version: "1.0.0"
+  description: |
+    One mailbox for an AI agent, a script or a test suite, through an API token.
+
+    A token (`mbx_<id>_<secret>`) is issued by the server's administrator with
+    `email_api tokens create`. It belongs to one mailbox and carries scopes
+    (`read`, `draft`, `send`), an expiry date, daily quotas (requests, sends)
+    and, optionally, the only recipient domains it may send to.
+
+    Every call is counted per token and per UTC day; `GET /me` shows the use
+    of the day. Errors carry a `code` an agent can act on:
+    `TOKEN_EXPIRED`, `SCOPE_MISSING`, `DAILY_REQUEST_QUOTA_EXCEEDED`...
+
+    The same operations are offered to MCP clients by `mailbox-mcp`
+    (crates/mcp-server).
+
+servers:
+  - url: /api/agent/v1
+
+security:
+  - apiToken: []
+
+paths:
+  /me:
+    get:
+      operationId: whoAmI
+      summary: The token's mailbox, scopes, expiry, limits and use today
+      description: Any valid token, whatever its scopes.
+      responses:
+        "200":
+          description: Token and mailbox
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Me"
+        "401": { $ref: "#/components/responses/Refused" }
+        "429": { $ref: "#/components/responses/Refused" }
+
+  /emails:
+    get:
+      operationId: listEmails
+      summary: List emails, newest first (scope read)
+      parameters:
+        - name: folder
+          in: query
+          schema: { type: string, enum: [inbox, sent, drafts, archive, trash, spam], default: inbox }
+        - name: q
+          in: query
+          description: Case-insensitive text to find in the sender, recipients, subject or decoded body
+          schema: { type: string }
+        - name: after
+          in: query
+          description: Only emails received after this date
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: Matching emails (without their body)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  emails: { type: array, items: { $ref: "#/components/schemas/Email" } }
+                  count: { type: integer }
+        "401": { $ref: "#/components/responses/Refused" }
+        "403": { $ref: "#/components/responses/Refused" }
+        "429": { $ref: "#/components/responses/Refused" }
+
+  /emails/{id}:
+    get:
+      operationId: getEmail
+      summary: One email with its decoded body (scope read)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The email
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Email" }
+        "404": { description: No such email in this mailbox }
+        "401": { $ref: "#/components/responses/Refused" }
+        "403": { $ref: "#/components/responses/Refused" }
+        "429": { $ref: "#/components/responses/Refused" }
+
+  /drafts:
+    post:
+      operationId: createDraft
+      summary: Save a draft for a person to review; nothing is sent (scope draft)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Message" }
+      responses:
+        "200": { description: The saved draft, with its id }
+        "401": { $ref: "#/components/responses/Refused" }
+        "403": { $ref: "#/components/responses/Refused" }
+        "429": { $ref: "#/components/responses/Refused" }
+
+  /send:
+    post:
+      operationId: sendEmail
+      summary: Send from the token's mailbox (scope send)
+      description: |
+        Same pipeline as the webmail (DKIM signature, undo window if set, copy
+        in Sent). The sender is always the token's mailbox. A recipient outside
+        the allowed domains is refused before anything is counted; any other
+        attempt counts against the daily send quota, even if delivery fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Message" }
+      responses:
+        "200": { description: Sent (or queued for the undo window) }
+        "401": { $ref: "#/components/responses/Refused" }
+        "403": { $ref: "#/components/responses/Refused" }
+        "429": { $ref: "#/components/responses/Refused" }
+
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      description: "`Authorization: Bearer mbx_<id>_<secret>`"
+
+  responses:
+    Refused:
+      description: |
+        401 TOKEN_MISSING, TOKEN_MALFORMED, TOKEN_UNKNOWN, TOKEN_REVOKED, TOKEN_EXPIRED;
+        403 SCOPE_MISSING, RECIPIENT_DOMAIN_NOT_ALLOWED;
+        429 DAILY_REQUEST_QUOTA_EXCEEDED, DAILY_SEND_QUOTA_EXCEEDED (reset at 00:00 UTC).
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: { type: string }
+              message: { type: string }
+
+  schemas:
+    Me:
+      type: object
+      properties:
+        address: { type: string }
+        tokenId: { type: string }
+        label: { type: string }
+        scopes: { type: array, items: { type: string, enum: [read, draft, send] } }
+        expiresAt: { type: string, format: date-time }
+        allowedDomains: { type: array, items: { type: string } }
+        limits:
+          type: object
+          properties:
+            requestsPerDay: { type: integer }
+            sendsPerDay: { type: integer }
+        usedToday:
+          type: object
+          properties:
+            requests: { type: integer }
+            sends: { type: integer }
+
+    Message:
+      type: object
+      required: [to]
+      properties:
+        to: { type: array, items: { type: string } }
+        cc: { type: array, items: { type: string } }
+        subject: { type: string }
+        body: { type: string, description: Plain text }
+        inReplyTo: { type: string, description: Message-ID of the email answered }
+
+    Email:
+      type: object
+      properties:
+        id: { type: string }
+        folder: { type: string }
+        from: { type: object, properties: { name: { type: string }, address: { type: string } } }
+        to: { type: array, items: { type: object, properties: { name: { type: string }, address: { type: string } } } }
+        subject: { type: string }
+        preview: { type: string }
+        body: { type: string, description: Decoded body (empty in lists) }
+        bodyType: { type: string, enum: [text, html] }
+        date: { type: string, format: date-time }
+        isRead: { type: boolean }
+        hasAttachments: { type: boolean }
+        messageId: { type: string }

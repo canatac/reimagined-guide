@@ -48,11 +48,21 @@ pub(crate) async fn api_drafts_upsert(
     body: web::Json<serde_json::Value>,
 ) -> impl Responder {
     let user_id = resolve_user_id(&req);
-    let Some(mut obj) = body.as_object().cloned() else {
+    let Some(obj) = body.as_object().cloned() else {
         return HttpResponse::BadRequest().json(serde_json::json!({
             "message": "Invalid draft payload",
         }));
     };
+    upsert_draft_for(mongo.get_ref(), &user_id, obj).await
+}
+
+/// Create or update a draft of `user_id` (shared with the agent API).
+pub(crate) async fn upsert_draft_for(
+    mongo: &Arc<mongodb::Client>,
+    user_id: &str,
+    mut obj: serde_json::Map<String, serde_json::Value>,
+) -> HttpResponse {
+    let user_id = user_id.to_string();
 
     let draft_id = obj
         .get("id")

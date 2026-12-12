@@ -1,11 +1,16 @@
 [workspace]
-members = [".", "crates/domain"]
+members = [".", "crates/domain", "crates/mcp-server"]
 
 [package]
 name = "simple-smtp-server"
 version = "0.2.0"
-authors = ["Your Name <your.email@example.com>"]
 edition = "2021"
+description = "SMTP, IMAP and HTTP mail server in Rust, with mailboxes for AI agents (API tokens, MCP)"
+license = "MIT"
+repository = "https://github.com/canatac/reimagined-guide"
+readme = "README.md"
+keywords = ["smtp", "imap", "email", "mail-server", "mcp"]
+categories = ["email", "network-programming"]
 autobins = false
 
 [[bin]]

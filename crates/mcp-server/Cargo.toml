@@ -1,0 +1,20 @@
+[package]
+name = "mailbox-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "MCP server (stdio) that lets AI agents read, draft and send email through the agent API of simple-smtp-server"
+license = "MIT"
+repository = "https://github.com/canatac/reimagined-guide"
+keywords = ["mcp", "email", "agent", "smtp", "llm"]
+categories = ["email", "command-line-utilities"]
+
+[[bin]]
+name = "mailbox-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "time"] }
+reqwest = { version = "0.13", features = ["json"] }
+chrono = "0.4"
+urlencoding = "2"

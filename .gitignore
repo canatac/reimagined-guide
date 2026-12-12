@@ -49,3 +49,8 @@ runtime-patches/
 .worktrees/
 
 __pycache__/
+
+# Local, tool-managed environment files
+.env.local
+# Stray test binaries
+/test-smtp

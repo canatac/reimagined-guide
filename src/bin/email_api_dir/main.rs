@@ -51,6 +51,7 @@ use serde::{Deserialize, Serialize};
 // Ne modifie AUCUN comportement tant que le flag est OFF (défaut).
 #[path = "admin_auth.rs"]
 mod admin_auth;
+mod agent_api;
 mod auth_handlers;
 mod crypto_handlers;
 mod monitoring_handlers;
@@ -161,6 +162,11 @@ async fn main() -> std::io::Result<()> {
         .install_default()
         .map_err(|_| IoError::other("failed to install rustls CryptoProvider"))?;
 
+    // `email_api tokens ...`: manage the agent API tokens, then exit.
+    if let Some(code) = agent_api::run_token_cli().await {
+        std::process::exit(code);
+    }
+
     // Connect to MongoDB for auth (URI build + optional warm-up ping → startup.rs).
     let client_uri = startup::build_mongo_uri();
     let mongo_client = startup::connect_mongo_optional(&client_uri).await;
@@ -203,6 +209,14 @@ async fn main() -> std::io::Result<()> {
         security::audit::ensure_indexes(&sec_mongo).await;
     });
     security::audit::start_engine(shared_mongo.clone());
+
+    let tokens_mongo = shared_mongo.clone();
+    tokio::spawn(async move {
+        let db = env::var("MONGODB_DATABASE").unwrap_or_else(|_| "mailserver".to_string());
+        if let Err(e) = simple_smtp_server::api_tokens::store::ensure_indexes(&tokens_mongo, &db).await {
+            eprintln!("api tokens: index creation failed: {e}");
+        }
+    });
 
     // Start send queue background worker
     let sq_mongo = shared_mongo.clone();
