@@ -115,6 +115,7 @@ paths:
                 properties:
                   id: { type: string }
                   folder: { type: string, enum: [drafts] }
+                  from: { type: string, description: "The sender, tagged if replyTag was given" }
                   to: { type: array, items: { type: string } }
                   cc: { type: array, items: { type: string } }
                   subject: { type: string }
@@ -165,7 +166,7 @@ components:
   responses:
     Refused:
       description: |
-        400 ATTACHMENT_INVALID, ATTACHMENTS_TOO_MANY, INVALID_JSON;
+        400 ATTACHMENT_INVALID, ATTACHMENTS_TOO_MANY, INVALID_JSON, REPLY_TAG_INVALID;
         401 TOKEN_MISSING, TOKEN_MALFORMED, TOKEN_UNKNOWN, TOKEN_REVOKED, TOKEN_EXPIRED;
         403 SCOPE_MISSING, RECIPIENT_DOMAIN_NOT_ALLOWED;
         413 ATTACHMENTS_TOO_LARGE;
@@ -208,6 +209,15 @@ components:
         subject: { type: string }
         body: { type: string, description: Plain text; line breaks are kept }
         inReplyTo: { type: string, description: Message-ID of the email answered }
+        replyTag:
+          type: string
+          maxLength: 40
+          pattern: "^[A-Za-z0-9._-]+$"
+          description: |
+            A case reference (invoice, order...). The message is sent from
+            `name+TAG@domain`: replies come back to the same mailbox and carry
+            the reference, so `GET /emails?q=TAG` finds them. 400
+            REPLY_TAG_INVALID otherwise.
         attachments:
           type: array
           maxItems: 10

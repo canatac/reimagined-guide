@@ -17,6 +17,10 @@ fn message_schema() -> Value {
             "subject": { "type": "string" },
             "body": { "type": "string", "description": "Plain text" },
             "in_reply_to": { "type": "string", "description": "Message-ID of the email answered, to keep the thread" },
+            "reply_tag": {
+                "type": "string",
+                "description": "A case reference such as an invoice or order number (letters, digits, - _ ., 40 at most). The email is sent from name+TAG@domain, so the replies come back carrying it; find them later with list_emails or wait_for_email, query = TAG"
+            },
             "attachments": {
                 "type": "array", "items": { "type": "string" },
                 "description": "Paths of local files to attach, e.g. a PDF or Word file you just generated (10 files and 10 MB in all at most; only files in the allowed folders, never hidden files)"
@@ -122,6 +126,7 @@ pub fn message(args: &Value) -> Value {
         "subject": str_arg(args, "subject").unwrap_or(""),
         "body": args["body"].as_str().unwrap_or(""),
         "inReplyTo": str_arg(args, "in_reply_to"),
+        "replyTag": str_arg(args, "reply_tag"),
     })
 }
 
@@ -194,6 +199,9 @@ mod tests {
         assert_eq!(m["subject"], "Hi");
         assert!(m.get("from").is_none());
         assert!(m["inReplyTo"].is_null());
+        assert!(m["replyTag"].is_null());
+        let tagged = message(&json!({ "to": [], "reply_tag": " F2026-118 " }));
+        assert_eq!(tagged["replyTag"], "F2026-118");
     }
 
     #[test]

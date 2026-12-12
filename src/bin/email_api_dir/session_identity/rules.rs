@@ -50,10 +50,20 @@ pub(crate) fn bare_address(raw: &str) -> String {
     addr.trim().to_ascii_lowercase()
 }
 
-/// May a user whose own addresses are `owned` send as `from`?
+/// `name+tag@domain` as `name@domain`: the mailbox a subaddress belongs to.
+fn untagged(address: &str) -> String {
+    match address.rsplit_once('@') {
+        Some((local, domain)) => format!("{}@{domain}", local.split('+').next().unwrap_or(local)),
+        None => address.to_string(),
+    }
+}
+
+/// May a user whose own addresses are `owned` send as `from`? A tagged
+/// form of one of them (`name+F2026-118@domain`, as an agent's draft has)
+/// is theirs too: the SMTP server delivers it to the same mailbox.
 pub(crate) fn owns_sender(from: &str, owned: &[String]) -> bool {
-    let from = bare_address(from);
-    !from.is_empty() && owned.iter().any(|a| bare_address(a) == from)
+    let from = untagged(&bare_address(from));
+    !from.is_empty() && owned.iter().any(|a| untagged(&bare_address(a)) == from)
 }
 
 #[cfg(test)]
@@ -87,5 +97,9 @@ mod tests {
         assert!(!owns_sender("ceo@example.org", &owned));
         assert!(!owns_sender("Alice <ceo@example.org>", &owned));
         assert!(!owns_sender("", &owned));
+        assert!(owns_sender("alice+F2026-118@example.org", &owned));
+        assert!(owns_sender("Alice <al+x@example.org>", &owned));
+        assert!(!owns_sender("ceo+alice@example.org", &owned));
+        assert!(!owns_sender("alice+x@evil.test", &owned));
     }
 }
