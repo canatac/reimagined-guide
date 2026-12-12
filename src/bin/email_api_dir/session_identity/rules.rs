@@ -3,6 +3,7 @@
 /// Routes whose handlers act on "the current user's" data: they need a valid
 /// session, and the user is the session's, never what the client claims.
 const USER_SCOPED_PREFIXES: &[&str] = &[
+    "/api/agent-tokens",
     "/api/analytics/personal",
     "/api/calendar",
     "/api/drafts",
@@ -62,7 +63,8 @@ mod tests {
     #[test]
     fn user_scoped_routes() {
         for p in ["/api/emails", "/api/emails/42", "/api/send", "/api/send/undo", "/api/v1/e2e/status",
-                  "/api/external-accounts/x/oauth2/start", "/api/user/locale", "/api/calendar/events"] {
+                  "/api/external-accounts/x/oauth2/start", "/api/user/locale", "/api/calendar/events", "/api/agent-tokens",
+                  "/api/agent-tokens/abc"] {
             assert!(is_user_scoped(p), "{p}");
         }
         for p in ["/api/auth/login", "/api/health/live", "/api/sendx", "/api/emailsx", "/api/agent/v1/me",

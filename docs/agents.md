@@ -46,6 +46,25 @@ manager, a CI secret), never in a ticket, a chat or a repository.
 Start narrow: `read` or `draft` first, `send` only when needed, with a small
 daily send quota and `--allow-domain` when the recipients are known.
 
+### Or let users create their own
+
+Signed in to the webmail, a user creates, lists and revokes the tokens of their
+own mailbox (**Account & security → Agent access**), within limits the
+operator sets in the API's environment:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENT_TOKENS_SELF_SERVICE` | on | `0` leaves token creation to the admin CLI |
+| `AGENT_TOKENS_MAX_DAYS` | `90` | Longest validity a user may choose |
+| `AGENT_TOKENS_MAX_REQUESTS_PER_DAY` | `1000` | Highest request quota |
+| `AGENT_TOKENS_MAX_SENDS_PER_DAY` | `0` | Highest send quota; `0` keeps `send` out of self-service |
+| `AGENT_TOKENS_MAX_ACTIVE` | `5` | Active tokens per user |
+
+The routes (`GET`/`POST /api/agent-tokens`, `DELETE /api/agent-tokens/{id}`,
+`GET /api/agent-tokens/{id}/usage`) need a webmail session: an agent token
+cannot create other tokens. They are refused while `TRUST_CLIENT_USER_HEADERS`
+is on. The new token is shown once, with the `claude mcp add` command to paste.
+
 ## 3. Monitor and limit
 
 ```bash
